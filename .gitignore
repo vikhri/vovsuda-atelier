@@ -1,2 +1,3 @@
-atelier-impeccable/
+atelier-impeccable/*
+!atelier-impeccable/index.html
 .claude/
