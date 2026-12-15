@@ -510,12 +510,13 @@ const MODELS = [
   { name: 'Мини-юбка к жакету', note: 'шерсть', img: IMG.back2 },
   { name: 'Водолазка плиссе', note: 'трикотаж', img: IMG.knit },
 ];
+const ROUTE = { collection: 'Модель из коллекции', idea: 'Своя идея', repair: 'Подгонка и ремонт' };
 const STAGES = [['sewing', 'В пошиве'], ['fixes', 'Вносим правки'], ['finishing', 'Финальная отделка'], ['ready', 'Готово к выдаче'], ['issued', 'Выдано']];
 const STAGE = Object.fromEntries(STAGES);
 const MSTATUS = { proposed: 'Предложено', confirmed: 'Подтверждена', resched: 'Запрошен перенос', held: 'Состоялась', noshow: 'Неявка' };
 const MTYPE = { consult: 'Консультация', fitting: 'Примерка', pickup: 'Выдача' };
 const ATELIER_PHONE = '+7 916 793-52-08';
-const BOT = 'https://t.me/vovsuda_care_bot';
+const BOT = 'https://t.me/vovsuda_store';
 const DEMO_PHONE = '79001234567';
 const DEMO_CODE = '1234';
 
@@ -685,13 +686,14 @@ function viewLanding() {
       <figure class="hero-photo" style="margin:0"><img src="${IMG.front}" alt="Жакет с пелериной из серой шерсти, вид спереди" fetchpriority="high"><figcaption>Жакет с пелериной · можно сшить по меркам</figcaption></figure>
       <div class="hero-label label on-taupe">
         <div>
-          <h1 id="hero-title">Сошьём вещь по&nbsp;вашей фигуре</h1>
-          <p class="lede">Ателье VOVSUDA шьёт модели из коллекций по меркам и вещи по вашей идее — в нашем производстве в Москве.</p>
+          <h1 id="hero-title">Сошьём и&nbsp;подгоним по&nbsp;вашей фигуре</h1>
+          <p class="lede">Ателье при собственном производстве VOVSUDA в&nbsp;Москве.</p>
         </div>
         <div class="hero-do">
           <div class="routes" role="list">
-            <a class="route" role="listitem" href="#/request?route=collection"><div><b>Модель из коллекции</b><span>Знакомая вещь, сшитая по вам</span></div>${I.arrow}</a>
+            <a class="route" role="listitem" href="#/request?route=collection"><div><b>Модель из коллекции</b><span>Сошьём по вашим меркам</span></div>${I.arrow}</a>
             <a class="route" role="listitem" href="#/request?route=idea"><div><b>Своя идея</b><span>По эскизу, фото или ссылке</span></div>${I.arrow}</a>
+            <a class="route" role="listitem" href="#/request?route=repair"><div><b>Подгонка и ремонт</b><span>Любой вещи из вашего гардероба</span></div>${I.arrow}</a>
           </div>
           <div class="hero-actions">
             <a class="btn light" href="#/request">Оставить заявку</a>
@@ -708,20 +710,20 @@ function viewLanding() {
 
     <section class="section" aria-labelledby="start-title"><div class="wrap">
       <h2 id="start-title">С чего начать</h2>
-      <p class="sub">Можно взять вещь из коллекции и сшить её по вашим меркам, с правками по длине и посадке. А можно принести свою идею.</p>
+      <p class="sub">Можно взять модель из коллекции и сшить по вашим меркам, с правками по длине и посадке. Можно принести свою идею — или готовую вещь, которую хотите обновить.</p>
       <div class="start">
         <div class="models">${MODELS.map(m => `<a class="model" href="#/request?route=collection&model=${encodeURIComponent(m.name)}"><div class="ph"><img src="${m.img}" alt="${esc(m.name)}" loading="lazy"></div><div class="cap"><b style="font-weight:500">${esc(m.name)}</b><span>${esc(m.note)}</span></div></a>`).join('')}</div>
         <div class="idea">
-          <h3>Своя идея</h3>
-          <p>Пришлите эскиз, фото или ссылку на референс — до пяти файлов. На консультации обсудим ткань, посадку и успеем ли к вашей дате.</p>
-          <a class="btn ghost" href="#/request?route=idea" style="justify-self:start">Описать идею</a>
+          <h3>Своя идея или готовая вещь</h3>
+          <p>Пришлите эскиз, референс или фото вещи. На консультации обсудим, что можно сделать и к какой дате.</p>
+          <a class="btn ghost" href="#/request" style="justify-self:start">Описать задачу</a>
         </div>
       </div>
     </div></section>
 
     <section class="section" aria-labelledby="path-title"><div class="wrap">
       <h2 id="path-title">Как идёт пошив</h2>
-      <p class="sub">Всё, что договорились, видно в «Моих заказах»: стадия изделия, ближайшая встреча и дата выдачи.</p>
+      <p class="sub">Всё, что договорились, видно в «Моих заказах»: стадия изделия, ближайшая встреча и дата выдачи. Для правок готовой вещи путь короче: мастер осматривает её и закалывает правки на первой же встрече.</p>
       <ol class="path">
         <li><b>Заявка</b><p>Изделие, желаемая дата, пожелания и референсы.</p></li>
         <li><b>Консультация</b><p>Уточняем задачу, снимаем мерки, выбираем ткань.</p></li>
@@ -736,7 +738,7 @@ function viewLanding() {
       <h2 id="facts-title">До заявки</h2>
       <div class="facts">
         <dl>
-          <dt>Стоимость и срок</dt><dd>Называем после консультации, когда понятны модель и ткань.</dd>
+          <dt>Стоимость и срок</dt><dd>Называем после консультации, когда понятны модель и ткань. За подгонку и ремонт — после осмотра вещи.</dd>
           <dt>Примерки</dt><dd>Предлагаем время в кабинете — подтверждаете или просите перенос.</dd>
           <dt>Уведомления</dt><dd>В Telegram или по SMS: новое время, напоминание накануне, готовность.</dd>
           <dt>Вход</dt><dd>По номеру телефона и коду из сообщения — без пароля.</dd>
@@ -750,7 +752,7 @@ function viewLanding() {
     </div></section>
 
     <section class="label on-taupe closing" aria-labelledby="close-title">
-      <div><h2 id="close-title">Расскажите, что хотите сшить</h2><p>Заявка займёт пару минут. Администратор позвонит, чтобы договориться о консультации.</p></div>
+      <div><h2 id="close-title">Расскажите, что хотите сшить или переделать</h2><p>Заявка займёт пару минут. Администратор позвонит, чтобы договориться о консультации.</p></div>
       <div class="hero-actions"><a class="btn light" href="#/request">Оставить заявку</a></div>
     </section>
   </main>${siteFoot()}`;
@@ -760,7 +762,7 @@ function viewLanding() {
 let draftFiles = [];
 function viewRequest(q) {
   draftFiles = [];
-  const routeSel = q.route === 'idea' ? 'idea' : q.route === 'collection' ? 'collection' : '';
+  const routeSel = ROUTE[q.route] ? q.route : '';
   const model = q.model || '';
   const pre = S.session ? S.orders.find(o => o.client.phone === S.session.phone)?.client : null;
   app.innerHTML = `${siteHead('request')}
@@ -769,11 +771,12 @@ function viewRequest(q) {
       <h1>Заявка в ателье</h1>
       <p class="sub">Администратор позвонит, уточнит детали и предложит время консультации.</p>
       <form id="req-form" novalidate>
-        <fieldset><legend>Что шьём</legend>
+        <fieldset><legend>Что нужно</legend>
           <label class="choice"><input type="radio" name="route" value="collection" ${routeSel === 'collection' ? 'checked' : ''}><div><b>Модель из коллекции</b><span>Сошьём по вашим меркам, можно с правками</span></div></label>
           <label class="choice"><input type="radio" name="route" value="idea" ${routeSel === 'idea' ? 'checked' : ''}><div><b>Своя идея</b><span>По эскизу, фото или ссылке</span></div></label>
+          <label class="choice"><input type="radio" name="route" value="repair" ${routeSel === 'repair' ? 'checked' : ''}><div><b>Подгонка и ремонт</b><span>Ушить, укоротить, заменить молнию или подкладку</span></div></label>
         </fieldset>
-        <div class="field"><label for="f-item">Изделие</label><input class="input" id="f-item" name="item" list="models" value="${esc(model)}" placeholder="Например, жакет с пелериной" aria-describedby="e-item"><datalist id="models">${MODELS.map(m => `<option value="${esc(m.name)}">`).join('')}</datalist><div class="err" id="e-item" hidden></div></div>
+        <div class="field"><label for="f-item" id="item-lbl">Изделие</label><input class="input" id="f-item" name="item" list="models" value="${esc(model)}" placeholder="Например, жакет с пелериной" aria-describedby="e-item"><datalist id="models">${MODELS.map(m => `<option value="${esc(m.name)}">`).join('')}</datalist><div class="err" id="e-item" hidden></div></div>
         <div class="row">
           <div class="field"><label for="f-name">Имя</label><input class="input" id="f-name" name="name" autocomplete="name" value="${esc(pre?.name || '')}" aria-describedby="e-name"><div class="err" id="e-name" hidden></div></div>
           <div class="field"><label for="f-phone">Телефон</label><input class="input" id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 900 000-00-00" value="${esc(pre ? fPhone(pre.phone) : '')}" aria-describedby="e-phone"><div class="err" id="e-phone" hidden></div></div>
@@ -784,7 +787,7 @@ function viewRequest(q) {
         </div>
         <div class="field"><label for="f-wish">Пожелания <span class="opt">— необязательно</span></label><textarea class="textarea" id="f-wish" name="wish" placeholder="Длина, посадка, ткань — всё, что важно"></textarea></div>
         <div class="field"><label for="f-link">Ссылка на референс <span class="opt">— необязательно</span></label><input class="input" id="f-link" name="link" type="url" inputmode="url" placeholder="https://"></div>
-        <div class="field"><span class="lbl" id="files-lbl">Эскизы и фото <span class="opt">— необязательно</span></span>
+        <div class="field"><span class="lbl" id="files-lbl"><span id="files-name">Эскизы и фото</span> <span class="opt">— необязательно</span></span>
           <div class="drop" id="drop" aria-labelledby="files-lbl">
             <button type="button" class="btn ghost sm" id="pick">${I.clip} Выбрать файлы</button>
             <p>Или перетащите сюда, или вставьте картинку из буфера (Ctrl+V). До 5 файлов JPG, PNG, WebP или PDF, по 10 МБ.</p>
@@ -809,18 +812,27 @@ function viewRequest(q) {
   </main>${siteFoot()}`;
 
   const form = $('#req-form');
+  const isRepair = () => new FormData(form).get('route') === 'repair';
+  const paintCopy = () => {
+    const r = isRepair();
+    $('#item-lbl').textContent = r ? 'Вещь' : 'Изделие';
+    $('#f-item').placeholder = r ? 'Например, брюки или пальто' : 'Например, жакет с пелериной';
+    $('#f-wish').placeholder = r ? 'Что сделать: укоротить на 3 см, ушить в талии, заменить молнию' : 'Длина, посадка, ткань — всё, что важно';
+    $('#files-name').textContent = r ? 'Фото вещи' : 'Эскизы и фото';
+  };
+  paintCopy();
   const paintTag = () => {
     const fd = new FormData(form);
     const row = (k, v, ph) => `<div class="tagrow"><span class="label-key">${k}</span><span class="label-val ${v ? '' : 'empty'}">${v ? esc(v) : ph}</span></div>`;
     const r = fd.get('route');
-    $('#tag').innerHTML = row('Путь', r === 'idea' ? 'Своя идея' : r === 'collection' ? 'Модель из коллекции' : '', 'не выбран')
-      + row('Изделие', fd.get('item'), '—') + row('Для', fd.get('name'), '—')
+    $('#tag').innerHTML = row('Путь', ROUTE[r] || '', 'не выбран')
+      + row(r === 'repair' ? 'Вещь' : 'Изделие', fd.get('item'), '—') + row('Для', fd.get('name'), '—')
       + row('К дате', fd.get('date') ? fDate(localISO(fd.get('date'))) + (fd.get('event') ? ' · ' + fd.get('event') : '') : '', 'по готовности')
       + row('Вложения', draftFiles.length ? `${draftFiles.length} из 5` : (fd.get('link') ? 'ссылка' : ''), 'нет');
   };
   paintTag();
   form.addEventListener('input', e => { paintTag(); const t = e.target; if (t.getAttribute('aria-invalid') === 'true') { t.setAttribute('aria-invalid', 'false'); const er = $('#e-' + t.name); if (er) er.hidden = true; } });
-  form.addEventListener('change', paintTag);
+  form.addEventListener('change', e => { if (e.target.name === 'route') paintCopy(); paintTag(); });
   const phone = $('#f-phone');
   phone.addEventListener('blur', () => { if (normPhone(phone.value).length === 11) phone.value = fPhone(phone.value); });
 
@@ -857,7 +869,7 @@ function viewRequest(q) {
     e.preventDefault();
     const fd = new FormData(form);
     const errs = {};
-    if (!String(fd.get('item')).trim()) errs.item = 'Напишите, какую вещь хотите сшить.';
+    if (!String(fd.get('item')).trim()) errs.item = isRepair() ? 'Напишите, с какой вещью нужно поработать.' : 'Напишите, какую вещь хотите сшить.';
     if (!String(fd.get('name')).trim()) errs.name = 'Напишите, как к вам обращаться.';
     if (normPhone(fd.get('phone')).length !== 11) errs.phone = 'Нужен номер из 11 цифр, например +7 900 123-45-67.';
     ['item', 'name', 'phone'].forEach(k => {
@@ -1183,7 +1195,7 @@ function paintCard(o, q = {}) {
 
   const meetings = o.meetings.slice().reverse();
   box.innerHTML = `<a class="back btn ghost sm" href="#/admin">${I.back} Очередь</a>
-    <div class="acard-head"><div><h2>${esc(o.client.name)}</h2><div class="meta">${esc(o.item)} · ${o.id} · ${o.route === 'idea' ? 'своя идея' : 'модель из коллекции'}</div></div><span class="tag">${stageText(o)}</span></div>
+    <div class="acard-head"><div><h2>${esc(o.client.name)}</h2><div class="meta">${esc(o.item)} · ${o.id} · ${(ROUTE[o.route] || ROUTE.collection).toLowerCase()}</div></div><span class="tag">${stageText(o)}</span></div>
     <div data-flash></div>
     <div class="step label on-taupe">
       <div><div class="step-title">${esc(title)}</div>${meta ? `<div class="step-meta">${esc(meta)}</div>` : ''}</div>
