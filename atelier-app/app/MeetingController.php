@@ -1,0 +1,132 @@
+<?php
+
+namespace App;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+/** Примерки: назначение, перенос, отметки и итог. Правила — в Fittings. */
+class MeetingController
+{
+    /** Время из поля datetime-local, местное время ателье. */
+    private const WHEN = ['required', 'date_format:Y-m-d\TH:i'];
+
+    private static function when(string $value): string
+    {
+        return str_replace('T', ' ', $value);
+    }
+
+    private static function record(int $meeting, ?string $from, string $to, string $at, ?string $note, int $by): void
+    {
+        DB::table('order_meeting_changes')->insert([
+            'meeting_id' => $meeting, 'from_status' => $from, 'to_status' => $to, 'starts_at' => $at,
+            'note' => $note, 'created_by' => $by, 'created_at' => now(),
+        ]);
+    }
+
+    private static function find(int $order, int $meeting): object
+    {
+        $row = DB::table('order_meetings')->where('order_id', $order)->find($meeting);
+        abort_unless($row, 404);
+        return $row;
+    }
+
+    /** Предложить время новой примерки. */
+    public function store(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $at = self::when($request->validate(['starts_at' => self::WHEN])['starts_at']);
+
+        DB::transaction(function () use ($request, $id, $at) {
+            $order = Orders::lock($id);
+            $pending = Orders::pending(Orders::meetings($id));
+            if ($pending && $pending->status === 'proposed' && $pending->starts_at === $at) {
+                return; // Повтор того же предложения не создаёт встречу.
+            }
+            if (Handover::frozen($order)) {
+                Orders::reject('starts_at', 'Изделие уже выдано');
+            }
+            if ($pending) {
+                Orders::reject('starts_at', 'Сначала закройте текущую примерку и запишите итог');
+            }
+            $meeting = DB::table('order_meetings')->insertGetId([
+                'order_id' => $id, 'status' => 'proposed', 'starts_at' => $at,
+                'created_by' => $request->user()->id, 'created_at' => now(),
+            ]);
+            self::record($meeting, null, 'proposed', $at, null, $request->user()->id);
+        });
+        return redirect('/atelier');
+    }
+
+    public function status(Request $request, int $id, int $meeting)
+    {
+        $data = $request->validate([
+            'action' => ['required', 'string', Rule::in(array_keys(Fittings::ACTIONS))],
+            'from' => ['required', 'string', Rule::in(array_keys(Fittings::STATUSES))],
+            'starts_at' => ['exclude_unless:action,move', ...self::WHEN],
+            'note' => ['exclude_unless:action,request', 'required', 'string', 'max:500'],
+        ]);
+        [$allowed, $to, $master] = Fittings::ACTIONS[$data['action']];
+        $user = $request->user();
+        abort_unless($user->isAdmin() || ($master && $user->role === 'master'), 403);
+        $at = isset($data['starts_at']) ? self::when($data['starts_at']) : null;
+
+        DB::transaction(function () use ($user, $id, $meeting, $data, $allowed, $to, $at) {
+            $order = Orders::lock($id);
+            $row = self::find($id, $meeting);
+            if ($row->status === $to && ($at === null || $row->starts_at === $at)) {
+                return; // Повтор того же действия не создаёт запись.
+            }
+            if (Handover::frozen($order)) {
+                Orders::reject('action', 'Изделие уже выдано');
+            }
+            if ($row->status !== $data['from'] || !in_array($row->status, $allowed, true)) {
+                Orders::reject('action', 'Встреча уже изменена, обновите очередь');
+            }
+            $starts = $at ?? $row->starts_at;
+            DB::table('order_meetings')->where('id', $meeting)->update(['status' => $to, 'starts_at' => $starts]);
+            self::record($meeting, $row->status, $to, $starts, $data['note'] ?? null, $user->id);
+        });
+        return redirect('/atelier');
+    }
+
+    /** Итог состоявшейся примерки: правки и решение. Стадия меняется через Workflow. */
+    public function outcome(Request $request, int $id, int $meeting)
+    {
+        abort_unless($request->user()->canMoveStages(), 403);
+        $data = $request->validate([
+            'decision' => ['required', 'string', Rule::in(array_keys(Fittings::DECISIONS))],
+            'outcome' => 'required|string|max:2000',
+        ]);
+
+        DB::transaction(function () use ($request, $id, $meeting, $data) {
+            $order = Orders::lock($id);
+            $row = self::find($id, $meeting);
+            if ($row->outcome !== null) {
+                if ($row->outcome === $data['outcome'] && $row->decision === $data['decision']) {
+                    return; // Повтор того же итога.
+                }
+                Orders::reject('outcome', 'Итог уже записан, обновите очередь');
+            }
+            if ($row->status !== 'held') {
+                Orders::reject('outcome', 'Сначала отметьте, что примерка состоялась');
+            }
+            if (Handover::frozen($order)) {
+                Orders::reject('outcome', 'Изделие уже выдано');
+            }
+            if (!in_array($data['decision'], Fittings::decisions($order->service, $order->stage), true)) {
+                Orders::reject('decision', 'Из текущей стадии такой переход не согласован');
+            }
+            DB::table('order_meetings')->where('id', $meeting)->update([
+                'outcome' => $data['outcome'], 'decision' => $data['decision'],
+                'outcome_by' => $request->user()->id, 'outcome_at' => now(),
+            ]);
+            $to = Fittings::DECISIONS[$data['decision']];
+            if ($order->stage !== $to) {
+                Orders::moveStage($order, $to, $request->user()->id);
+            }
+        });
+        return redirect('/atelier');
+    }
+}

@@ -26,11 +26,12 @@ class OrderController
         abort_unless($admin || $request->user()->role === 'master', 403);
 
         $query = DB::table('orders')
-            ->select('id', 'customer', 'phone', 'garment', 'service', 'stage', 'due', 'notes')
+            ->select('id', 'customer', 'phone', 'garment', 'service', 'stage', 'due', 'notes',
+                'handover_method', 'handover_state', 'inbound_state')
             ->orderBy('due')->orderByDesc('id');
 
         if ($admin) {
-            $query->addSelect('price', 'deposit');
+            $query->addSelect('price', 'deposit', 'shipment');
         }
         $orders = $query->get();
         $history = DB::table('order_stage_changes')
@@ -38,16 +39,74 @@ class OrderController
             ->select('order_stage_changes.id', 'order_id', 'from_stage', 'to_stage', 'reverts_id',
                 'employees.email as author', 'order_stage_changes.created_at')
             ->orderBy('order_stage_changes.id')->get()->groupBy('order_id');
+        $meetings = DB::table('order_meetings')
+            ->leftJoin('employees', 'employees.id', '=', 'order_meetings.outcome_by')
+            ->select('order_meetings.*', 'employees.email as outcome_author')
+            ->orderBy('order_meetings.id')->get()->groupBy('order_id');
+        $meetingChanges = DB::table('order_meeting_changes')
+            ->join('employees', 'employees.id', '=', 'order_meeting_changes.created_by')
+            ->select('order_meeting_changes.*', 'employees.email as author')
+            ->orderBy('order_meeting_changes.id')->get()->groupBy('meeting_id');
+        $receipt = DB::table('order_handover_changes')
+            ->join('employees', 'employees.id', '=', 'order_handover_changes.created_by')
+            ->select('order_handover_changes.*', 'employees.email as author')
+            // Номер отправления мастеру не передаётся.
+            ->when(!$admin, fn ($q) => $q->where('field', '!=', 'shipment'))
+            ->orderBy('order_handover_changes.id')->get()->groupBy('order_id');
+
         foreach ($orders as $order) {
+            $frozen = Handover::frozen($order);
             $changes = $history->get($order->id, collect());
-            $undo = Workflow::undoable($changes);
-            $order->moves = Workflow::moves($order->service, $order->stage);
+            $undo = $frozen ? null : Workflow::undoable($changes);
+            $order->moves = $frozen ? [] : Workflow::moves($order->service, $order->stage);
             $order->undo = $undo ? ['id' => $undo->id, 'to' => $undo->from_stage] : null;
+            $order->frozen = $frozen;
             $order->history = $changes->map(fn ($change) => [
                 'from_stage' => $change->from_stage, 'to_stage' => $change->to_stage,
                 'revert' => $change->reverts_id !== null,
                 'author' => $change->author, 'created_at' => $change->created_at,
             ])->values();
+
+            $own = $meetings->get($order->id, collect());
+            $pending = Orders::pending($own);
+            $number = 0;
+            $order->meetings = $own->map(function ($meeting) use (&$number, $order, $frozen, $admin, $meetingChanges) {
+                return [
+                    'id' => $meeting->id, 'status' => $meeting->status, 'starts_at' => $meeting->starts_at,
+                    'n' => $meeting->status === 'noshow' ? null : ++$number,
+                    'outcome' => $meeting->outcome, 'decision' => $meeting->decision,
+                    'outcome_author' => $meeting->outcome_author, 'outcome_at' => $meeting->outcome_at,
+                    'actions' => $frozen ? [] : Fittings::actions($meeting->status, $admin),
+                    'decisions' => !$frozen && $meeting->status === 'held' && $meeting->outcome === null
+                        ? Fittings::decisions($order->service, $order->stage) : [],
+                    'history' => $meetingChanges->get($meeting->id, collect())->map(fn ($change) => [
+                        'from' => $change->from_status, 'to' => $change->to_status, 'starts_at' => $change->starts_at,
+                        'note' => $change->note, 'author' => $change->author, 'created_at' => $change->created_at,
+                    ])->values(),
+                ];
+            })->values();
+            $order->can_meet = $admin && !$frozen && !$pending;
+            $order->attention = match (true) {
+                $own->contains('status', 'reschedule') => 'reschedule',
+                $own->contains(fn ($m) => $m->status === 'held' && $m->outcome === null) => 'outcome',
+                default => null,
+            };
+
+            $log = $receipt->get($order->id, collect());
+            $undoReceipt = fn (string $field) => $admin && ($top = Handover::undoable($log, $field))
+                ? ['id' => $top->id, 'to' => $top->from_value] : null;
+            $order->handover = [
+                'method' => $order->handover_method, 'state' => $order->handover_state,
+                'inbound' => $order->inbound_state,
+                'marks' => Handover::marks($order, $admin, Orders::ready($order, $own)),
+                'undo' => ['handover_state' => $undoReceipt('handover_state'), 'inbound_state' => $undoReceipt('inbound_state')],
+                'history' => $log->map(fn ($change) => [
+                    'field' => $change->field, 'from' => $change->from_value, 'to' => $change->to_value,
+                    'revert' => $change->reverts_id !== null,
+                    'author' => $change->author, 'created_at' => $change->created_at,
+                ])->values(),
+            ] + ($admin ? ['shipment' => $order->shipment] : []);
+            unset($order->handover_method, $order->handover_state, $order->inbound_state, $order->shipment);
         }
         if ($admin) {
             $payments = DB::table('payments')->select('order_id', 'uuid', 'amount', 'created_at')
@@ -57,12 +116,21 @@ class OrderController
                 $order->balance = $order->price - $order->payments->sum('amount');
             }
         }
+        // Запрос переноса и незаписанный итог — первыми, выданные — в конце, остальные по дате выдачи.
+        $orders = $orders->sortBy(fn ($order) => [
+            $order->attention === null, $order->frozen, $order->due, -$order->id,
+        ])->values();
 
         return Inertia::render('Queue', [
             'orders' => $orders,
             'admin' => $admin,
             'services' => Workflow::SERVICES,
             'stages' => Workflow::STAGES,
+            'meetingStatuses' => Fittings::STATUSES,
+            'decisions' => Fittings::DECISIONS,
+            'methods' => Handover::METHODS,
+            'handoverStates' => Handover::STATES,
+            'inboundStates' => Handover::INBOUND,
         ]);
     }
 
@@ -89,6 +157,8 @@ class OrderController
             $id = DB::table('orders')->insertGetId($data + [
                 'uuid' => Str::uuid()->toString(),
                 'stage' => Workflow::FIRST,
+                // Вещь в ремонт ещё нужно получить от клиентки.
+                'inbound_state' => $data['service'] === 'repair' ? 'waiting' : null,
                 'created_by' => $request->user()->id,
                 'created_at' => now(),
             ]);
@@ -110,22 +180,20 @@ class OrderController
         ]);
 
         DB::transaction(function () use ($request, $id, $data) {
-            $order = DB::table('orders')->lockForUpdate()->find($id);
-            abort_unless($order, 404);
+            $order = Orders::lock($id);
             if ($order->stage === $data['to']) {
                 return; // Повтор того же перехода не создаёт новую запись.
             }
+            if (Handover::frozen($order)) {
+                Orders::reject('to', 'Изделие уже выдано, стадия закрыта');
+            }
             if ($order->stage !== $data['from']) {
-                throw ValidationException::withMessages(['to' => 'Стадия уже изменена, обновите очередь']);
+                Orders::reject('to', 'Стадия уже изменена, обновите очередь');
             }
             if (!Workflow::allows($order->service, $order->stage, $data['to'])) {
-                throw ValidationException::withMessages(['to' => 'Такой переход не согласован']);
+                Orders::reject('to', 'Такой переход не согласован');
             }
-            DB::table('orders')->where('id', $id)->update(['stage' => $data['to']]);
-            DB::table('order_stage_changes')->insert([
-                'order_id' => $id, 'from_stage' => $order->stage, 'to_stage' => $data['to'],
-                'created_by' => $request->user()->id, 'created_at' => now(),
-            ]);
+            Orders::moveStage($order, $data['to'], $request->user()->id);
         });
         return redirect('/atelier');
     }
@@ -137,21 +205,19 @@ class OrderController
         $change = (int) $request->validate(['change' => 'required|integer|min:1'])['change'];
 
         DB::transaction(function () use ($request, $id, $change) {
-            $order = DB::table('orders')->lockForUpdate()->find($id);
-            abort_unless($order, 404);
+            $order = Orders::lock($id);
             $history = DB::table('order_stage_changes')->where('order_id', $id)->orderBy('id')->get();
             if ($history->contains('reverts_id', $change)) {
                 return; // Повтор того же возврата не создаёт новую запись.
             }
+            if (Handover::frozen($order)) {
+                Orders::reject('change', 'Изделие уже выдано, стадия закрыта');
+            }
             $top = Workflow::undoable($history);
             if (!$top || $top->id !== $change || $top->to_stage !== $order->stage) {
-                throw ValidationException::withMessages(['change' => 'Стадия уже изменена, обновите очередь']);
+                Orders::reject('change', 'Стадия уже изменена, обновите очередь');
             }
-            DB::table('orders')->where('id', $id)->update(['stage' => $top->from_stage]);
-            DB::table('order_stage_changes')->insert([
-                'order_id' => $id, 'from_stage' => $order->stage, 'to_stage' => $top->from_stage,
-                'reverts_id' => $top->id, 'created_by' => $request->user()->id, 'created_at' => now(),
-            ]);
+            Orders::moveStage($order, $top->from_stage, $request->user()->id, $top->id);
         });
         return redirect('/atelier');
     }
@@ -163,8 +229,7 @@ class OrderController
         $amount = $this->kopecks($data['amount']);
 
         DB::transaction(function () use ($request, $id, $amount, $data) {
-            $order = DB::table('orders')->lockForUpdate()->find($id);
-            abort_unless($order, 404);
+            $order = Orders::lock($id);
             $previous = DB::table('payments')->where('uuid', $data['uuid'])->first();
             if ($previous) {
                 abort_unless($previous->order_id === $id && $previous->amount === $amount, 409);

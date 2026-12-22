@@ -1,0 +1,109 @@
+<?php
+
+namespace App;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+/** Выдача клиентке и входящая доставка. Правила — в Handover. */
+class HandoverController
+{
+    private static function record(int $order, string $field, ?string $from, ?string $to, int $by, ?int $reverts = null): void
+    {
+        DB::table('order_handover_changes')->insert([
+            'order_id' => $order, 'field' => $field, 'from_value' => $from, 'to_value' => $to,
+            'reverts_id' => $reverts, 'created_by' => $by, 'created_at' => now(),
+        ]);
+    }
+
+    public function mark(Request $request, int $id)
+    {
+        $mark = $request->validate(['mark' => ['required', 'string', Rule::in(array_keys(Handover::MARKS))]])['mark'];
+        [$field, $method, $from, $to, $master, $needsReady] = Handover::MARKS[$mark];
+        $user = $request->user();
+        abort_unless($user->isAdmin() || ($master && $user->role === 'master'), 403);
+
+        DB::transaction(function () use ($user, $id, $mark, $field, $method, $from, $to, $needsReady) {
+            $order = Orders::lock($id);
+            if ($order->{$field} === $to) {
+                return; // Повтор той же отметки не создаёт запись.
+            }
+            if ($order->{$field} !== $from || ($method !== null && $order->handover_method !== $method)) {
+                Orders::reject('mark', 'Получение уже изменено, обновите очередь');
+            }
+            if ($needsReady && !Orders::ready($order, Orders::meetings($id))) {
+                Orders::reject('mark', 'Нужна стадия «Готово к выдаче», без открытой примерки и незаписанного итога');
+            }
+            DB::table('orders')->where('id', $id)->update([$field => $to]);
+            self::record($id, $field, $from, $to, $user->id);
+        });
+        return redirect('/atelier');
+    }
+
+    /** Возврат последней отметки выдачи или входящей доставки. В истории остаются обе записи. */
+    public function undo(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $data = $request->validate([
+            'field' => ['required', 'string', Rule::in(['handover_state', 'inbound_state'])],
+            'change' => 'required|integer|min:1',
+        ]);
+        $change = (int) $data['change'];
+
+        DB::transaction(function () use ($request, $id, $data, $change) {
+            $order = Orders::lock($id);
+            $history = DB::table('order_handover_changes')->where('order_id', $id)->orderBy('id')->get();
+            if ($history->contains('reverts_id', $change)) {
+                return; // Повтор того же возврата.
+            }
+            $top = Handover::undoable($history, $data['field']);
+            if (!$top || $top->id !== $change || $order->{$data['field']} !== $top->to_value) {
+                Orders::reject('change', 'Получение уже изменено, обновите очередь');
+            }
+            DB::table('orders')->where('id', $id)->update([$data['field'] => $top->from_value]);
+            self::record($id, $data['field'], $top->to_value, $top->from_value, $request->user()->id, $top->id);
+        });
+        return redirect('/atelier');
+    }
+
+    public function method(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $method = $request->validate(['method' => ['required', 'string', Rule::in(array_keys(Handover::METHODS))]])['method'];
+
+        DB::transaction(function () use ($request, $id, $method) {
+            $order = Orders::lock($id);
+            if ($order->handover_method === $method) {
+                return;
+            }
+            if (Handover::frozen($order)) {
+                Orders::reject('method', 'Способ меняется только до выдачи');
+            }
+            DB::table('orders')->where('id', $id)->update(['handover_method' => $method]);
+            self::record($id, 'handover_method', $order->handover_method, $method, $request->user()->id);
+        });
+        return redirect('/atelier');
+    }
+
+    /** Регистрация отправления: служба и номер. Необязательна и не меняет состояние. */
+    public function shipment(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $shipment = trim((string) $request->validate(['shipment' => 'nullable|string|max:120'])['shipment']);
+        $shipment = $shipment === '' ? null : $shipment;
+
+        DB::transaction(function () use ($request, $id, $shipment) {
+            $order = Orders::lock($id);
+            if ($order->shipment === $shipment) {
+                return;
+            }
+            if ($order->handover_method !== 'delivery') {
+                Orders::reject('shipment', 'Отправление указывается для доставки');
+            }
+            DB::table('orders')->where('id', $id)->update(['shipment' => $shipment]);
+            self::record($id, 'shipment', $order->shipment, $shipment, $request->user()->id);
+        });
+        return redirect('/atelier');
+    }
+}
