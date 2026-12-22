@@ -1,0 +1,66 @@
+name: atelier-app
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: atelier-app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: atelier-app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite, mbstring, openssl, fileinfo
+          coverage: none
+          tools: composer:v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: atelier-app/package-lock.json
+
+      - name: Composer install (lock)
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Setup, SQLite migrations and synthetic seed
+        run: php setup.php
+
+      - name: npm ci (lock)
+        run: npm ci
+
+      - name: Typecheck and build Vue
+        run: npm run build
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser scenario
+        env:
+          ATELIER_SCREENSHOT: ${{ runner.temp }}/master-queue.png
+        run: npm test
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: master-queue
+          path: ${{ runner.temp }}/master-queue.png
+          if-no-files-found: ignore
+          retention-days: 7
