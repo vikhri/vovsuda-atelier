@@ -59,6 +59,7 @@ try {
     'Изделие': garment, 'Дата выдачи': '2031-05-14', 'Стоимость': '13000,51',
     'Плановая предоплата': '2100.50', 'Заметки': 'Проверить рукав',
   })) await admin.getByLabel(field).fill(value)
+  await admin.getByLabel('Вид услуги').selectOption('repair')
   await admin.getByText('Создать заказ').click()
   await admin.getByText(garment).click()
   const find = async () => (await queue(admin)).find(o => o.garment === garment)
@@ -66,6 +67,13 @@ try {
   assert.equal(initial.deposit, 210050)
   assert.equal(initial.balance, 1300051)
   assert.deepEqual(initial.payments, [])
+  assert.equal(initial.service, 'repair')
+  assert.equal(initial.stage, 'sewing')
+  assert.deepEqual(initial.history.map(h => [h.from_stage, h.to_stage, h.author]),
+    [[null, 'sewing', 'admin@atelier.test']])
+  assert.equal(await post(admin, '/orders', {
+    ...initial, price: '100', deposit: '0', service: 'tailoring',
+  }), 422)
   assert.equal(await post(admin, '/orders', {
     ...initial, price: '100', deposit: '100.01',
   }), 422)
@@ -87,9 +95,56 @@ try {
     assert.equal(await post(admin, path, { uuid: randomUUID(), amount }), 422)
   }
   assert.equal((await find()).payments.length, 2)
+  assert.equal((await find()).stage, 'sewing')
+  const stagePath = '/orders/' + initial.id + '/stage'
+  const moveTo = async (page, title, count) => {
+    await page.locator('details[open]').getByRole('button', { name: title, exact: true }).click()
+    await page.waitForFunction(n => document.querySelectorAll('details[open] .history li').length === n, count)
+  }
+  await moveTo(admin, 'Финальная отделка', 2)
+  for (const [data, expected] of [
+    [{ from: 'finishing', to: 'sewing' }, 422], [{ from: 'sewing', to: 'fixes' }, 422],
+    [{ from: 'finishing', to: 'issued' }, 422], [{ from: 'sewing', to: 'finishing' }, 302],
+    [{ from: 'finishing', to: 'fixes' }, 302], [{ from: 'fixes', to: 'ready' }, 302],
+  ]) assert.equal(await post(admin, stagePath, data), expected, JSON.stringify(data))
+  const staged = await find()
+  assert.equal(staged.stage, 'ready')
+  assert.deepEqual(staged.moves, ['fixes'])
+  assert.equal(staged.undo.to, 'fixes')
+  assert.equal(await post(admin, stagePath + '/undo', { change: staged.undo.id - 1 }), 422)
+  assert.deepEqual(staged.history.map(h => h.to_stage), ['sewing', 'finishing', 'fixes', 'ready'])
+  assert(staged.history.every(h => h.author === 'admin@atelier.test' && !h.revert
+    && /^\d{4}-\d\d-\d\d \d\d:\d\d/.test(h.created_at)))
+  assert.equal(staged.balance, 1000001)
+  assert.equal(staged.payments.length, 2)
+
+  const pattern = garment + ' по лекалам'
+  assert.equal(await post(admin, '/orders', {
+    ...initial, garment: pattern, price: '100', deposit: '0', service: 'pattern',
+  }), 302)
+  const plain = (await queue(admin)).find(o => o.garment === pattern)
+  assert.deepEqual([plain.stage, plain.moves, plain.undo], ['sewing', ['fixes', 'finishing'], null])
+  assert.equal(await post(admin, '/orders/' + plain.id + '/stage', { from: 'sewing', to: 'ready' }), 422)
+  assert.equal(await post(admin, '/orders/' + plain.id + '/stage/undo', { change: 1 }), 422)
+
   await master.getByText('Обновить').click()
-  await master.getByText(garment).click()
-  await master.locator('details[open]').getByText('Проверить рукав').waitFor()
+  await master.getByText(garment, { exact: true }).click()
+  const masterCard = master.locator('details[open]')
+  await masterCard.getByText('Проверить рукав').waitFor()
+  assert.equal(await masterCard.locator('.stage b').textContent(), 'Готово к выдаче')
+  await moveTo(master, 'Вернуть в «Вносим правки»', 5)
+  await moveTo(master, 'Вернуть в «Финальная отделка»', 6)
+  await moveTo(master, 'Готово к выдаче', 7)
+  await moveTo(master, 'Вносим правки', 8)
+  assert.equal(await masterCard.locator('.stage b').textContent(), 'Вносим правки')
+  assert.equal(await post(master, stagePath + '/undo', { change: staged.undo.id }), 302)
+  const reworked = await find()
+  assert.equal(reworked.stage, 'fixes')
+  assert.deepEqual(reworked.history.slice(4).map(h => [h.from_stage, h.to_stage, h.revert, h.author]), [
+    ['ready', 'fixes', true, 'master@atelier.test'], ['fixes', 'finishing', true, 'master@atelier.test'],
+    ['finishing', 'ready', false, 'master@atelier.test'], ['ready', 'fixes', false, 'master@atelier.test'],
+  ])
+  assert.deepEqual([reworked.balance, reworked.payments.length], [1000001, 2])
   assert(await master.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   if (process.env.ATELIER_SCREENSHOT) {
     await master.screenshot({ path: process.env.ATELIER_SCREENSHOT, fullPage: true })
@@ -97,18 +152,20 @@ try {
   const orders = await queue(master)
   assert(orders.some(o => o.id === initial.id))
   for (const order of orders) {
-    assert.deepEqual(Object.keys(order).sort(), ['customer','due','garment','id','notes','phone'])
+    assert.deepEqual(Object.keys(order).sort(),
+      ['customer','due','garment','history','id','moves','notes','phone','service','stage','undo'])
   }
   const html = await (await master.request.get(base)).text()
   assert(!/price|deposit|payments|balance|1300051/.test(html))
   assert.equal(await post(master, path, { amount: '10', uuid: randomUUID() }), 403)
   assert.equal(await post(master, '/orders', { role: 'admin' }), 403)
+  assert.equal((await find()).history.length, 8)
   assert.equal((await master.request.post(base + '/orders')).status(), 419)
   await admin.getByText('Выйти').click()
   await admin.getByText('Вход в ателье').waitFor()
   assert.equal((await admin.request.get(base, { maxRedirects: 0 })).status(), 302)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: admin create, two receipts, replay, validation, master mobile queue, HTML/JSON, 403, CSRF, demo DB unchanged')
+  console.log('OK: admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, master mobile queue, HTML/JSON, 403, CSRF, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

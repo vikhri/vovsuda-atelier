@@ -12,4 +12,10 @@ class Employee extends User
     {
         return $this->role === 'admin';
     }
+
+    /** Стадию заказа меняют и администратор, и мастер. */
+    public function canMoveStages(): bool
+    {
+        return in_array($this->role, ['admin', 'master'], true);
+    }
 }

@@ -28,5 +28,7 @@ Route::prefix('atelier')->group(function () {
         Route::get('/', [OrderController::class, 'index']);
         Route::post('orders', [OrderController::class, 'store']);
         Route::post('orders/{id}/payments', [OrderController::class, 'payment'])->whereNumber('id');
+        Route::post('orders/{id}/stage', [OrderController::class, 'stage'])->whereNumber('id');
+        Route::post('orders/{id}/stage/undo', [OrderController::class, 'undo'])->whereNumber('id');
     });
 });
