@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
+import Handover from './Handover.vue'
+import Meetings from './Meetings.vue'
 import Payments from './Payments.vue'
 import Stage from './Stage.vue'
+import { changedAt, meetingTitle, when, type Meeting, type Receipt } from './format'
 
 type Order = {
   id: number
@@ -15,7 +18,12 @@ type Order = {
   notes: string | null
   moves: string[]
   undo: { id: number; to: string } | null
+  frozen: boolean
   history: { from_stage: string | null; to_stage: string; revert: boolean; author: string; created_at: string }[]
+  meetings: Meeting[]
+  can_meet: boolean
+  attention: 'reschedule' | 'outcome' | null
+  handover: Receipt
   price?: number
   deposit?: number
   balance?: number
@@ -26,6 +34,11 @@ const props = defineProps<{
   orders: Order[]
   services: Record<string, string>
   stages: Record<string, string>
+  meetingStatuses: Record<string, string>
+  decisions: Record<string, string>
+  methods: Record<string, string>
+  handoverStates: Record<string, string>
+  inboundStates: Record<string, string>
 }>()
 const search = ref('')
 const creating = ref(false)
@@ -38,13 +51,19 @@ const fields = [
   ['price', 'Стоимость, ₽', 'text'], ['deposit', 'Плановая предоплата, ₽', 'text'],
 ] as const
 const stage = (key: string) => props.stages[key] ?? key
+/** Что показать в строке очереди: состояние получения или ближайшая встреча. */
+function next(order: Order) {
+  if (order.handover.state) return props.handoverStates[order.handover.state]
+  if (order.attention === 'outcome') return 'Записать итог примерки'
+  const open = order.meetings.find(m => m.actions.length || ['proposed', 'confirmed', 'reschedule'].includes(m.status))
+  if (open) return `${meetingTitle(open)} · ${when(open.starts_at)} · ${props.meetingStatuses[open.status]}`
+  return order.handover.inbound === 'waiting' ? props.inboundStates.waiting : ''
+}
 const visible = computed(() => props.orders.filter(order =>
-  [order.id, order.customer, order.garment, order.phone, stage(order.stage), props.services[order.service]]
+  [order.id, order.customer, order.garment, order.phone, stage(order.stage), props.services[order.service], next(order)]
     .join(' ').toLowerCase().includes(search.value.trim().toLowerCase())
 ))
 const date = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', year: 'numeric' })
-const moment = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'short' })
-const changedAt = (utc: string) => moment.format(new Date(utc.replace(' ', 'T') + 'Z'))
 function save() {
   form.post('/atelier/orders', { onSuccess() {
     form.reset()
@@ -86,16 +105,17 @@ function save() {
       <button :disabled="form.processing">Создать заказ</button>
     </form>
     <template v-else>
-      <input v-model="search" type="search" aria-label="Поиск" placeholder="Номер, имя, изделие или стадия">
+      <input v-model="search" type="search" aria-label="Поиск" placeholder="Номер, имя, изделие, стадия или встреча">
       <div class="row meta"><span>Заказов · {{ visible.length }}</span>
         <button class="link" @click="router.reload()">Обновить</button>
       </div>
       <p v-if="!visible.length">Заказов не найдено</p>
-      <details v-for="order in visible" :key="order.id">
+      <details v-for="order in visible" :key="order.id" :class="{ attention: order.attention }">
         <summary>
           <span>№ {{ order.id }} · <span class="tag">{{ stage(order.stage) }}</span></span>
           <time :datetime="order.due">Выдача {{ date.format(new Date(order.due + 'T00:00:00')) }}</time>
           <strong>{{ order.garment }}</strong>
+          <span v-if="next(order)" class="next" :class="{ alert: order.attention }">{{ next(order) }}</span>
           <span>{{ order.customer }}</span>
         </summary>
         <p class="service">{{ services[order.service] ?? order.service }}</p>
@@ -103,6 +123,7 @@ function save() {
         <p class="notes">{{ order.notes || 'Нет рабочих заметок' }}</p>
         <section class="stage">
           <div class="row">Стадия <b>{{ stage(order.stage) }}</b></div>
+          <p v-if="order.frozen" class="history">Изделие у клиентки или в доставке, стадия закрыта</p>
           <Stage :id="order.id" :stage="order.stage" :moves="order.moves" :undo="order.undo" :stages="stages" />
           <ol class="history" aria-label="История стадий">
             <li v-for="(change, index) in order.history" :key="index">
@@ -113,6 +134,10 @@ function save() {
           </ol>
           <p v-if="!order.history.length" class="history">Смен стадии не записано</p>
         </section>
+        <Meetings :id="order.id" :meetings="order.meetings" :can-meet="order.can_meet"
+          :statuses="meetingStatuses" :stages="stages" :decisions="decisions" />
+        <Handover :id="order.id" :receipt="order.handover" :admin="admin" :balance="order.balance"
+          :methods="methods" :states="handoverStates" :inbound-states="inboundStates" />
         <Payments v-if="admin && order.payments" :id="order.id" :price="order.price!"
           :deposit="order.deposit!" :balance="order.balance!" :payments="order.payments" />
       </details>

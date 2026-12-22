@@ -1,5 +1,7 @@
 <?php
 
+use App\HandoverController;
+use App\MeetingController;
 use App\OrderController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -30,5 +32,12 @@ Route::prefix('atelier')->group(function () {
         Route::post('orders/{id}/payments', [OrderController::class, 'payment'])->whereNumber('id');
         Route::post('orders/{id}/stage', [OrderController::class, 'stage'])->whereNumber('id');
         Route::post('orders/{id}/stage/undo', [OrderController::class, 'undo'])->whereNumber('id');
+        Route::post('orders/{id}/meetings', [MeetingController::class, 'store'])->whereNumber('id');
+        Route::post('orders/{id}/meetings/{meeting}/status', [MeetingController::class, 'status'])->whereNumber(['id', 'meeting']);
+        Route::post('orders/{id}/meetings/{meeting}/outcome', [MeetingController::class, 'outcome'])->whereNumber(['id', 'meeting']);
+        Route::post('orders/{id}/handover', [HandoverController::class, 'mark'])->whereNumber('id');
+        Route::post('orders/{id}/handover/undo', [HandoverController::class, 'undo'])->whereNumber('id');
+        Route::post('orders/{id}/handover/method', [HandoverController::class, 'method'])->whereNumber('id');
+        Route::post('orders/{id}/handover/shipment', [HandoverController::class, 'shipment'])->whereNumber('id');
     });
 });
