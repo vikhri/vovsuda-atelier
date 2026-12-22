@@ -4,6 +4,7 @@ import { router, useForm } from '@inertiajs/vue3'
 import Handover from './Handover.vue'
 import Meetings from './Meetings.vue'
 import Payments from './Payments.vue'
+import Shell from './Shell.vue'
 import Stage from './Stage.vue'
 import { changedAt, meetingTitle, when, type Meeting, type Receipt } from './format'
 
@@ -74,12 +75,7 @@ function save() {
 </script>
 
 <template>
-  <header><nav>
-    <span class="brand">VOVSUDA</span>
-    <span>{{ admin ? 'Администратор' : 'Мастер' }}</span>
-    <button class="link" @click="router.post('/atelier/logout')">Выйти</button>
-  </nav></header>
-  <main>
+  <Shell>
     <small>Ателье / Тестовая версия</small>
     <div class="row">
       <h1>{{ creating ? 'Новый заказ' : 'Очередь' }}</h1>
@@ -142,5 +138,5 @@ function save() {
           :deposit="order.deposit!" :balance="order.balance!" :payments="order.payments" />
       </details>
     </template>
-  </main>
+  </Shell>
 </template>

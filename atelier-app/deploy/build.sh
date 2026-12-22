@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Сборка архива релиза из закоммиченного состояния: vendor без dev, Vue-сборка, без тестов и баз.
+# Сборка архива релиза из закоммиченного состояния: vendor без dev, Vue-сборка, без тестов, баз и демо-сидера.
 # Запуск из любого каталога репозитория: deploy/build.sh [<ref>] [<каталог для архива>]
 # Нужны git, PHP 8.2, Composer 2 (переменная COMPOSER_CMD, по умолчанию composer), Node 24 и npm.
 set -euo pipefail
@@ -17,7 +17,8 @@ ${COMPOSER_CMD:-composer} install --no-dev --no-interaction --no-progress --pref
     --optimize-autoloader --classmap-authoritative
 npm ci --no-audit --no-fund
 npm run build
-rm -rf node_modules tests database/*.sqlite* .env .env.* setup.php
+# Демо-сидер с известными паролями в релиз не попадает.
+rm -rf node_modules tests database/*.sqlite* database/seeders .env .env.* setup.php
 echo "$sha" > REVISION
 
 name="atelier-${sha:0:12}.tar.gz"

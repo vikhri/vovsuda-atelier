@@ -3,28 +3,36 @@
 use App\HandoverController;
 use App\MeetingController;
 use App\OrderController;
+use App\StaffController;
+use App\StaffSession;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 
 Route::prefix('atelier')->group(function () {
     Route::get('login', fn () => Auth::check() ? redirect('/atelier') : Inertia::render('Login', ['stand' => app()->environment('staging')]))->name('login');
     Route::post('login', function (Request $request) {
         $credentials = $request->validate(['email' => 'required|email', 'password' => 'required|string']);
-        if (!Auth::attempt($credentials)) {
+        $credentials['email'] = Str::lower(trim($credentials['email']));
+        // Приглашённый без пароля и заблокированный не входят; ответ тот же, что при неверном пароле.
+        if (!Auth::validate($credentials) || !($employee = Auth::getLastAttempted())->canSignIn()) {
             return back()->withErrors(['email' => 'Проверьте почту и пароль']);
         }
-        $request->session()->regenerate();
+        StaffSession::start($request, $employee);
         return redirect('/atelier');
-    })->middleware('throttle:10,1');
+    })->middleware('throttle:atelier-login');
 
-    Route::middleware('auth')->group(function () {
+    // Ссылка-приглашение и ссылка для нового пароля, без входа.
+    Route::middleware('throttle:20,1')->group(function () {
+        Route::get('invite/{token}', [StaffController::class, 'showLink'])->where('token', '[A-Za-z0-9]{48}');
+        Route::post('invite/{token}', [StaffController::class, 'acceptLink'])->where('token', '[A-Za-z0-9]{48}');
+    });
+
+    Route::middleware(['auth', StaffSession::class])->group(function () {
         Route::post('logout', function (Request $request) {
-            Auth::logout();
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
-            Inertia::clearHistory();
+            StaffSession::end($request);
             return redirect('/atelier/login');
         });
         Route::get('/', [OrderController::class, 'index']);
@@ -39,5 +47,11 @@ Route::prefix('atelier')->group(function () {
         Route::post('orders/{id}/handover/undo', [HandoverController::class, 'undo'])->whereNumber('id');
         Route::post('orders/{id}/handover/method', [HandoverController::class, 'method'])->whereNumber('id');
         Route::post('orders/{id}/handover/shipment', [HandoverController::class, 'shipment'])->whereNumber('id');
+        Route::get('staff', [StaffController::class, 'index']);
+        Route::post('staff', [StaffController::class, 'invite']);
+        Route::post('staff/{id}/link', [StaffController::class, 'link'])->whereNumber('id');
+        Route::post('staff/{id}/role', [StaffController::class, 'role'])->whereNumber('id');
+        Route::post('staff/{id}/block', [StaffController::class, 'block'])->whereNumber('id');
+        Route::post('staff/{id}/unblock', [StaffController::class, 'unblock'])->whereNumber('id');
     });
 });

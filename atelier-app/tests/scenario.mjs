@@ -38,7 +38,7 @@ try {
     await page.getByLabel('Почта').fill(role + '@atelier.test')
     await page.getByLabel('Пароль').fill('demo-' + role)
     await page.getByText('Войти').click()
-    await page.getByText('Очередь', { exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Очередь' }).waitFor()
     const cookies = await page.context().cookies()
     assert(cookies.some(c => c.name === 'vovsuda_atelier_testing' && c.path === '/atelier'))
     assert(cookies.some(c => c.name === 'vovsuda_atelier_xsrf_testing' && c.path === '/atelier'))
@@ -333,11 +333,148 @@ try {
   assert.equal(await post(master, '/orders', { role: 'admin' }), 403)
   assert.equal((await find()).history.length, 9)
   assert.equal((await master.request.post(base + '/orders')).status(), 419)
+  // #6: сотрудники — приглашение, права при прямых запросах, роль, блокировка, новый пароль, сессии.
+  const fresh = async () => {
+    const page = await browser.newPage({ viewport: { width: 360, height: 800 } })
+    page.setDefaultTimeout(6500)
+    page.on('pageerror', console.error)
+    await page.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort())
+    return page
+  }
+  const refused = async (email, password) => {
+    const page = await fresh()
+    await page.goto(base + '/login')
+    await page.getByLabel('Почта').fill(email)
+    await page.getByLabel('Пароль').fill(password)
+    await page.getByText('Войти').click()
+    await page.getByText('Проверьте почту и пароль').waitFor()
+    await page.context().close()
+  }
+  const staffProps = async page => {
+    const response = await page.request.get(base + '/staff', { headers: { 'X-Inertia': 'true' } })
+    assert.equal(response.status(), 200)
+    return (await response.json()).props
+  }
+  const statusOf = async page => (await page.request.get(base, { maxRedirects: 0 })).status()
+  const setPassword = async (page, url, password, button) => {
+    await page.goto(url)
+    await page.getByLabel('Пароль, не короче 10 символов').fill(password)
+    await page.getByLabel('Пароль ещё раз').fill(password)
+    await page.getByRole('button', { name: button }).click()
+    await page.getByRole('heading', { name: 'Очередь' }).waitFor()
+  }
+  const newcomer = 'master-' + randomUUID().slice(0, 8) + '@example.test'
+  assert.equal((await master.request.get(base + '/staff', { headers: { 'X-Inertia': 'true' } })).status(), 403)
+  assert.equal((await master.request.get(base + '/staff')).status(), 403)
+  assert.equal(await post(master, '/staff', { name: 'Чужая', email: 'x' + newcomer, role: 'admin' }), 403)
+  assert.equal(await master.getByRole('link', { name: 'Сотрудники' }).count(), 0)
+
+  await admin.getByRole('link', { name: 'Сотрудники' }).click()
+  await admin.getByRole('button', { name: '+ Пригласить' }).click()
+  await admin.getByLabel('Имя', { exact: true }).fill('Новая Мастерова')
+  await admin.getByLabel('Почта', { exact: true }).fill(newcomer.toUpperCase())
+  await admin.getByLabel('Роль').selectOption('master')
+  await admin.getByRole('button', { name: 'Пригласить', exact: true }).click()
+  const invite = await admin.getByLabel('Ссылка для сотрудника').inputValue()
+  assert.match(invite, /^http:\/\/127\.0\.0\.1:\d+\/atelier\/invite\/[A-Za-z0-9]{48}$/)
+  assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  let staff = (await staffProps(admin)).staff
+  const hire = staff.find(e => e.email === newcomer)
+  const self = staff.find(e => e.self)
+  assert.deepEqual([hire.state, hire.role, hire.name, self.role], ['invited', 'master', 'Новая Мастерова', 'admin'])
+  assert(!JSON.stringify(staff).includes(invite.split('/').at(-1)))
+  for (const target of [hire.id, self.id]) {
+    for (const action of ['block', 'unblock', 'link']) assert.equal(await post(master, `/staff/${target}/${action}`, {}), 403)
+    assert.equal(await post(master, `/staff/${target}/role`, { role: 'admin' }), 403)
+  }
+  assert.equal(await post(admin, '/staff', { name: 'Дубль', email: newcomer, role: 'master' }), 422)
+  assert.equal(await post(admin, '/staff', { name: 'Роль', email: 'y' + newcomer, role: 'owner' }), 422)
+  assert.equal(await post(admin, `/staff/${self.id}/block`, {}), 422)
+  assert.equal(await post(admin, `/staff/${self.id}/role`, { role: 'master' }), 422)
+  await refused(newcomer, 'hire-pass-01')
+
+  const hirePage = await fresh()
+  await hirePage.goto(invite)
+  await hirePage.getByText('Новая Мастерова · Мастер').waitFor()
+  await setPassword(hirePage, invite, 'hire-pass-01', 'Задать пароль и войти')
+  await hirePage.getByText('Новая Мастерова · Мастер').waitFor()
+  assert.equal(await hirePage.getByRole('link', { name: 'Сотрудники' }).count(), 0)
+  assert((await queue(hirePage)).every(o => !('price' in o) && !('payments' in o)))
+  assert(await hirePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  const reused = await fresh()
+  await reused.goto(invite)
+  await reused.getByText('Ссылка недействительна').waitFor()
+  await reused.context().close()
+
+  // Роль меняется сразу, без повторного входа.
+  assert.equal(await post(admin, `/staff/${hire.id}/role`, { role: 'admin' }), 302)
+  assert('price' in (await queue(hirePage))[0])
+  assert.equal(await post(admin, `/staff/${hire.id}/role`, { role: 'master' }), 302)
+  assert.equal(await post(admin, `/staff/${hire.id}/role`, { role: 'master' }), 302)
+  assert(!('price' in (await queue(hirePage))[0]))
+
+  // Блокировка завершает обе сессии сотрудника, включая ту, что не делала запросов, и не возвращает их после разблокировки.
+  const other = await fresh()
+  await other.goto(base + '/login')
+  await other.getByLabel('Почта').fill(newcomer)
+  await other.getByLabel('Пароль').fill('hire-pass-01')
+  await other.getByText('Войти').click()
+  await other.getByRole('heading', { name: 'Очередь' }).waitFor()
+  await admin.reload()
+  const hireCard = admin.locator('details', { has: admin.getByText(newcomer + '', { exact: true }) })
+  await hireCard.locator('summary').click()
+  await hireCard.getByRole('button', { name: 'Заблокировать' }).click()
+  await hireCard.getByText('Разблокировать').waitFor()
+  assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.equal(await statusOf(hirePage), 302)
+  assert.equal(await post(hirePage, '/orders/' + plain.id + '/handover', { mark: 'issue' }), 401)
+  await refused(newcomer, 'hire-pass-01')
+  assert.equal(await post(admin, `/staff/${hire.id}/link`, {}), 422)
+  assert.equal(await post(admin, `/staff/${hire.id}/unblock`, {}), 302)
+  assert.equal(await statusOf(other), 302)
+  await other.goto(base + '/login')
+  await other.getByLabel('Почта').fill(newcomer)
+  await other.getByLabel('Пароль').fill('hire-pass-01')
+  await other.getByText('Войти').click()
+  await other.getByRole('heading', { name: 'Очередь' }).waitFor()
+
+  // Ссылка для нового пароля: прежний пароль и сессии на других устройствах перестают действовать.
+  assert.equal(await post(admin, `/staff/${hire.id}/link`, {}), 302)
+  const { link } = await staffProps(admin)
+  assert.deepEqual([link.email, link.reset], [newcomer, true])
+  assert.equal(await post(admin, `/staff/${hire.id}/link`, {}), 302)
+  const { link: second } = await staffProps(admin)
+  const stale = await fresh()
+  await stale.goto(link.url)
+  await stale.getByText('Ссылка недействительна').waitFor()
+  await setPassword(stale, second.url, 'hire-pass-02', 'Сохранить и войти')
+  assert.equal(await statusOf(other), 302)
+  assert.equal(await statusOf(stale), 200)
+  await refused(newcomer, 'hire-pass-01')
+  staff = (await staffProps(admin)).staff
+  assert.deepEqual(staff.find(e => e.id === hire.id).history.map(h => [h.action, h.to, h.author]), [
+    ['invite', 'master', 'admin@atelier.test'], ['activate', null, newcomer],
+    ['role', 'admin', 'admin@atelier.test'], ['role', 'master', 'admin@atelier.test'],
+    ['block', null, 'admin@atelier.test'], ['unblock', null, 'admin@atelier.test'],
+    ['password_link', null, 'admin@atelier.test'], ['password_link', null, 'admin@atelier.test'],
+    ['password', null, newcomer],
+  ])
+  assert.equal(staff.find(e => e.id === hire.id).state, 'active')
+  assert(staff.every(e => !('password' in e) && !('invite_token' in e)))
+  for (const page of [hirePage, other, stale]) await page.context().close()
+
+  // Выход завершает сессию на сервере: прежняя cookie не действует, сессия мастера не затронута.
+  const adminCookies = await admin.context().cookies()
   await admin.getByText('Выйти').click()
   await admin.getByText('Вход в ателье').waitFor()
   assert.equal((await admin.request.get(base, { maxRedirects: 0 })).status(), 302)
+  const replay = await browser.newContext()
+  await replay.addCookies(adminCookies)
+  assert.equal((await replay.request.get(base, { maxRedirects: 0 })).status(), 302)
+  await replay.close()
+  assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, demo DB unchanged')
+  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

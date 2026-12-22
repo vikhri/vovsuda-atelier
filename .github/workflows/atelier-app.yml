@@ -72,15 +72,18 @@ jobs:
           ATELIER_TEST_MYSQL: mysql://root:ci-only@127.0.0.1:3306/atelier_test
         run: npm test
 
-      - name: MySQL migrations down and up, staff account command
+      - name: MySQL migrations down and up, staff account commands
         env:
           APP_ENV: testing
           ATELIER_TEST_MYSQL: mysql://root:ci-only@127.0.0.1:3306/atelier_test
         run: |
           php artisan migrate:reset --force
           php artisan migrate --force
-          echo 'ci-password-1' | php artisan atelier:employee ci@atelier.test admin --password-stdin
-          ! echo 'ci-password-1' | php artisan atelier:employee ci@atelier.test admin --password-stdin
+          echo 'ci-password-1' | php artisan atelier:employee ci@example.test admin --name=CI --password-stdin
+          ! echo 'ci-password-1' | php artisan atelier:employee ci@example.test admin --password-stdin
+          php artisan atelier:staff-check
+          php artisan db:seed --force
+          ! php artisan atelier:staff-check
 
       - uses: actions/upload-artifact@v7
         if: always()
