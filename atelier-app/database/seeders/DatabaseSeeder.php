@@ -36,5 +36,14 @@ class DatabaseSeeder extends Seeder
                 'created_by' => $staff['admin']->id, 'created_at' => now(),
             ]);
         }
+
+        // Заявка с формы без вложений: видна администратору над очередью.
+        DB::table('order_requests')->insertOrIgnore([
+            'uuid' => '00000000-0000-4000-8000-000000000010', 'customer' => 'Мария Заявкина', 'phone' => '+70000000010',
+            'service' => 'repair', 'garment' => 'Пальто: укоротить рукава', 'desired_date' => today()->addDays(10)->toDateString(),
+            'wishes' => 'Рукава на 2 см короче', 'heard_from' => 'instagram', 'utm_source' => 'demo',
+            'consent_pd_at' => now(), 'consent_pd_version' => \App\RequestController::PD_VERSION,
+            'status' => 'new', 'created_at' => now(),
+        ]);
     }
 }

@@ -3,6 +3,7 @@
 use App\HandoverController;
 use App\MeetingController;
 use App\OrderController;
+use App\RequestController;
 use App\StaffController;
 use App\StaffSession;
 use Illuminate\Http\Request;
@@ -30,6 +31,11 @@ Route::prefix('atelier')->group(function () {
         Route::post('invite/{token}', [StaffController::class, 'acceptLink'])->where('token', '[A-Za-z0-9]{48}');
     });
 
+    // Публичная форма заявки, без входа.
+    Route::get('zayavka', [RequestController::class, 'form']);
+    Route::post('zayavka', [RequestController::class, 'store'])->middleware('throttle:atelier-request');
+    Route::get('zayavka/prinyata', [RequestController::class, 'thanks']);
+
     Route::middleware(['auth', StaffSession::class])->group(function () {
         Route::post('logout', function (Request $request) {
             StaffSession::end($request);
@@ -47,6 +53,8 @@ Route::prefix('atelier')->group(function () {
         Route::post('orders/{id}/handover/undo', [HandoverController::class, 'undo'])->whereNumber('id');
         Route::post('orders/{id}/handover/method', [HandoverController::class, 'method'])->whereNumber('id');
         Route::post('orders/{id}/handover/shipment', [HandoverController::class, 'shipment'])->whereNumber('id');
+        Route::get('requests/{id}/files/{file}', [RequestController::class, 'file'])->whereNumber(['id', 'file']);
+        Route::post('requests/{id}/status', [RequestController::class, 'status'])->whereNumber('id');
         Route::get('staff', [StaffController::class, 'index']);
         Route::post('staff', [StaffController::class, 'invite']);
         Route::post('staff/{id}/link', [StaffController::class, 'link'])->whereNumber('id');

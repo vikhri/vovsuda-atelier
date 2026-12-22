@@ -125,6 +125,12 @@ release)
     "$php" "$dir/artisan" migrate --force
     ln -sfn "releases/$id" "$root/current.new" && mv -Tf "$root/current.new" "$root/current"
     link_webroot
+    # PHP помнит прежний путь current до realpath_cache_ttl (120 с). Ждём, пока вход отдаёт сборку нового релиза.
+    asset=$(grep -o '"file": *"assets/app-[^"]*\.js"' "$dir/public/atelier/build/manifest.json" | grep -o 'app-[^"]*\.js' | head -n1)
+    for _ in $(seq 1 36); do
+        curl -s --max-time 10 --netrc-file "$root/shared/netrc" "$(site)/atelier/login" | grep -qF "$asset" && break
+        sleep 5
+    done
     # Новый файл через mv: bash дочитывает работающий скрипт по ходу выполнения.
     cp "$dir/deploy/stand.sh" "$root/stand.sh.new" && mv -f "$root/stand.sh.new" "$root/stand.sh"
     # Хранить 5 последних релизов, текущий не трогать.
@@ -222,7 +228,7 @@ check)
     echo "== стенд $base"
     expect "/atelier/login без Basic Auth" 401 "$(code "$base/atelier/login")"
     expect "http://…/atelier/login" 301 "$(code "${base/https:/http:}/atelier/login")"
-    for spec in /atelier:301 /atelier/:302 /atelier/login:200 /atelier/up:200 /atelier/nope:404 \
+    for spec in /atelier:301 /atelier/:302 /atelier/login:200 /atelier/zayavka:200 /atelier/up:200 /atelier/nope:404 \
         /atelier/build/manifest.json:404 /atelier/index.php:404 /atelier/../composer.json:403 /catalog/:404 /:403; do
         expect "${spec%:*}" "${spec##*:}" "$(code "${auth[@]}" "$base${spec%:*}")"
     done
