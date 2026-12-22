@@ -13,7 +13,9 @@ type Order = {
   service: string
   stage: string
   notes: string | null
-  history: { from_stage: string | null; to_stage: string; author: string; created_at: string }[]
+  moves: string[]
+  undo: { id: number; to: string } | null
+  history: { from_stage: string | null; to_stage: string; revert: boolean; author: string; created_at: string }[]
   price?: number
   deposit?: number
   balance?: number
@@ -24,7 +26,6 @@ const props = defineProps<{
   orders: Order[]
   services: Record<string, string>
   stages: Record<string, string>
-  transitions: Record<string, string[]> | null
 }>()
 const search = ref('')
 const creating = ref(false)
@@ -102,13 +103,12 @@ function save() {
         <p class="notes">{{ order.notes || 'Нет рабочих заметок' }}</p>
         <section class="stage">
           <div class="row">Стадия <b>{{ stage(order.stage) }}</b></div>
-          <Stage v-if="admin && transitions" :id="order.id" :stage="order.stage"
-            :next="transitions[order.stage] ?? []" :stages="stages" />
+          <Stage :id="order.id" :stage="order.stage" :moves="order.moves" :undo="order.undo" :stages="stages" />
           <ol class="history" aria-label="История стадий">
-            <li v-for="change in order.history" :key="change.created_at + change.to_stage">
+            <li v-for="(change, index) in order.history" :key="index">
               <time :datetime="change.created_at">{{ changedAt(change.created_at) }}</time>
               {{ change.from_stage ? stage(change.from_stage) + ' → ' : '' }}{{ stage(change.to_stage) }}
-              · {{ change.author }}
+              {{ change.revert ? '· возврат' : '' }} · {{ change.author }}
             </li>
           </ol>
           <p v-if="!order.history.length" class="history">Смен стадии не записано</p>

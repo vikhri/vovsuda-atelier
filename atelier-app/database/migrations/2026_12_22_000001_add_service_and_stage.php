@@ -18,6 +18,7 @@ return new class extends Migration {
             $table->foreignId('order_id')->constrained();
             $table->string('from_stage')->nullable();
             $table->string('to_stage');
+            $table->foreignId('reverts_id')->nullable()->constrained('order_stage_changes');
             $table->foreignId('created_by')->constrained('employees');
             $table->timestamp('created_at');
         });

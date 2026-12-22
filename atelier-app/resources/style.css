@@ -38,7 +38,7 @@ b { font-weight:500 }
 .outline,.outline:hover { background:none; color:#575049; border-color:#6c645c }
 .outline:hover { background:#f6f4f1 }
 .moves { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; margin:8px 0 }
-.moves span:first-child { width:100% }
+.moves span:first-child,.moves [role=alert] { width:100% }
 .history { margin:10px 0 0; padding-left:20px; color:#56514b; font-size:14px }
 @media(min-width:600px) {
   .create { grid-template-columns:1fr 1fr }
