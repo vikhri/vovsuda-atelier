@@ -4,6 +4,10 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 chdir(__DIR__);
+if (file_exists('.env') && !preg_match('/^APP_ENV=(local|testing)\r?$/m', file_get_contents('.env'))) {
+    fwrite(STDERR, "setup.php is for local and testing only; use deploy/ on the stand.\n");
+    exit(1);
+}
 foreach (['bootstrap/cache', 'storage/framework/views', 'storage/framework/sessions/local', 'storage/framework/sessions/testing',
     'storage/framework/cache/data', 'storage/logs'] as $dir) {
     if (!is_dir($dir) && !mkdir($dir, 0700, true)) {

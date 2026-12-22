@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
 Route::prefix('atelier')->group(function () {
-    Route::get('login', fn () => Auth::check() ? redirect('/atelier') : Inertia::render('Login'))->name('login');
+    Route::get('login', fn () => Auth::check() ? redirect('/atelier') : Inertia::render('Login', ['stand' => app()->environment('staging')]))->name('login');
     Route::post('login', function (Request $request) {
         $credentials = $request->validate(['email' => 'required|email', 'password' => 'required|string']);
         if (!Auth::attempt($credentials)) {

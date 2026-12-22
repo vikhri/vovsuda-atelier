@@ -22,6 +22,10 @@ let browser
 try {
   browser = await chromium.launch(process.platform === 'win32' ? { channel: 'msedge' } : {})
   assert.equal(server.exitCode, null)
+  const up = await fetch(base + '/up')
+  assert.equal(up.status, 200)
+  assert.equal(await up.text(), 'ok')
+  assert.equal(up.headers.get('set-cookie'), null)
   const login = async role => {
     const page = await browser.newPage({ viewport: { width: 360, height: 800 } })
     page.setDefaultTimeout(6500)
@@ -37,6 +41,8 @@ try {
     await page.getByText('Очередь', { exact: true }).waitFor()
     const cookies = await page.context().cookies()
     assert(cookies.some(c => c.name === 'vovsuda_atelier_testing' && c.path === '/atelier'))
+    assert(cookies.some(c => c.name === 'vovsuda_atelier_xsrf_testing' && c.path === '/atelier'))
+    assert(!cookies.some(c => c.name === 'XSRF-TOKEN'))
     return page
   }
   const queue = async page => {
@@ -45,7 +51,7 @@ try {
     return (await response.json()).props.orders
   }
   const post = async (page, path, data) => {
-    const token = (await page.context().cookies()).find(c => c.name === 'XSRF-TOKEN')
+    const token = (await page.context().cookies()).find(c => c.name === 'vovsuda_atelier_xsrf_testing')
     return (await page.request.post(base + path, { data, maxRedirects: 0,
       headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token.value) } })).status()
   }
@@ -331,7 +337,7 @@ try {
   await admin.getByText('Вход в ателье').waitFor()
   assert.equal((await admin.request.get(base, { maxRedirects: 0 })).status(), 302)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, demo DB unchanged')
+  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

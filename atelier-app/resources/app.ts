@@ -1,7 +1,11 @@
 import { createApp, h, type DefineComponent } from 'vue'
 import { createInertiaApp } from '@inertiajs/vue3'
+import axios from 'axios'
 import '@fontsource-variable/jost'
 import './style.css'
+
+// Inertia отправляет CSRF через axios: cookie ателье называется по-своему, см. App\Csrf.
+axios.defaults.xsrfCookieName = document.querySelector<HTMLMetaElement>('meta[name=atelier-xsrf]')!.content
 
 const pages = import.meta.glob<DefineComponent>('./{Login,Queue}.vue', {
   eager: true, import: 'default',
