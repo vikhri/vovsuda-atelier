@@ -18,7 +18,8 @@ class DatabaseSeeder extends Seeder
         }
         foreach (['master', 'admin'] as $role) {
             $staff[$role] = Employee::firstOrCreate(['email' => "$role@atelier.test"], [
-                'role' => $role, 'password' => Hash::make("demo-$role"),
+                'role' => $role, 'password' => Hash::make("demo-$role"), 'activated_at' => now(),
+                'name' => ['master' => 'Мастер (демо)', 'admin' => 'Администратор (демо)'][$role],
             ]);
         }
 

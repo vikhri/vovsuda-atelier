@@ -1,5 +1,5 @@
 // Дымовая проверка закрытого стенда в браузере: Basic Auth, вход обеих ролей, заказ и платёж,
-// выдача мастеру без финансов, cookie, выход. Создаёт один синтетический заказ.
+// выдача мастеру без финансов, раздел «Сотрудники» только у администратора, cookie, выход. Создаёт один синтетический заказ.
 //   STAND_URL=https://… STAND_BASIC=user:pass STAND_ADMIN=email:pass STAND_MASTER=email:pass node tests/stand.mjs
 import { chromium } from 'playwright'
 import { randomUUID } from 'node:crypto'
@@ -34,7 +34,7 @@ try {
     await page.getByLabel('Почта').fill(accounts[role][0])
     await page.getByLabel('Пароль').fill(accounts[role][1])
     await page.getByText('Войти').click()
-    await page.getByText('Очередь', { exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Очередь' }).waitFor()
     const cookies = await context.cookies()
     for (const name of ['vovsuda_atelier_staging', 'vovsuda_atelier_xsrf_staging']) {
       const cookie = cookies.find(c => c.name === name)
@@ -71,10 +71,16 @@ try {
     data: { uuid: randomUUID(), amount: '1' }, maxRedirects: 0, headers: { Accept: 'application/json' },
   })).status(), 419)
 
+  // Сотрудники: раздел есть у администратора, мастеру закрыт и в интерфейсе, и при прямом запросе.
+  await admin.getByRole('link', { name: 'Сотрудники' }).click()
+  await admin.getByRole('heading', { name: 'Сотрудники' }).waitFor()
+  assert.equal(await master.getByRole('link', { name: 'Сотрудники' }).count(), 0)
+  assert.equal((await master.request.get(base + '/staff')).status(), 403)
+
   await master.getByText('Выйти').click()
   await master.waitForURL(base + '/login')
   assert.equal((await master.request.get(base + '/', { maxRedirects: 0 })).status(), 302)
-  console.log('OK stand: basic auth, admin and master login, order and payment, master without finance, cookies, logout:', garment)
+  console.log('OK stand: basic auth, admin and master login, order and payment, master without finance, staff section admin only, cookies, logout:', garment)
 } catch (error) {
   for (const [i, page] of browser.contexts().flatMap(c => c.pages()).entries()) {
     await page.screenshot({ path: `stand-failure-${i}.png` }).catch(() => {})

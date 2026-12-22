@@ -8,7 +8,7 @@
 #   stand.sh <root> restore <бэкап> --yes     залить бэкап в БД этого <root> (перед этим бэкап pre-restore)
 #   stand.sh <root> compare <бэкап>           сверить данные БД с бэкапом
 #   stand.sh <root> monitor                   cron: /atelier/up, письмо при падении и восстановлении
-#   stand.sh <root> check                     маршруты, cookie, статика стенда и страницы магазина
+#   stand.sh <root> check                     маршруты, cookie, статика, учётки сотрудников и страницы магазина
 # <root> — каталог экземпляра вне веб-корня, например ~/atelier-stage. Настройки — в <root>/shared/.env.
 set -euo pipefail
 umask 077
@@ -238,6 +238,8 @@ check)
         expect "cookie $name" "path=/atelier; samesite=strict secure " "$attrs"
     done
     expect "cookie XSRF-TOKEN или Path=/" 0 "$(grep -ciE 'XSRF-TOKEN|path=/;' <<< "$cookies" || true)"
+    # Учётки пилота: нет демо-почты и демо-паролей, есть действующий администратор.
+    expect "сотрудники (atelier:staff-check)" 0 "$("$php" "$root/current/artisan" atelier:staff-check >&2 && echo 0 || echo 1)"
     echo "== магазин (сверить до и после)"
     for p in / /catalog/ /basket/ /auth/ /personal/; do
         printf '%-30s %s %s %s\n' "https://vovsuda.com$p" "$(code "https://vovsuda.com$p")" \

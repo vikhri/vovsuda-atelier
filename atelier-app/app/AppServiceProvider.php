@@ -2,9 +2,15 @@
 
 namespace App;
 
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -44,6 +50,15 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Http::preventStrayRequests();
+        // Попытки входа: 5 в минуту на почту с одного адреса и 30 в минуту на адрес.
+        RateLimiter::for('atelier-login', fn (Request $request) => [
+            Limit::perMinute(5)->by(Str::lower(trim((string) $request->input('email'))).'|'.$request->ip()),
+            Limit::perMinute(30)->by($request->ip()),
+        ]);
+        // Кто вошёл, для шапки: имя (без имени — почта) и признак администратора.
+        Inertia::share('me', fn () => ($user = Auth::user()) ? [
+            'name' => $user->name ?: $user->email, 'admin' => $user->isAdmin(),
+        ] : null);
         if ($this->app->environment('staging')) {
             URL::forceRootUrl(config('app.url'));
             URL::forceScheme('https');
