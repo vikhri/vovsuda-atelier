@@ -12,6 +12,10 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
+        // Демо-учётки с известными паролями — только для локального запуска и теста.
+        if (!app()->environment('local', 'testing')) {
+            throw new \RuntimeException('Demo seeder runs only in local and testing environments.');
+        }
         foreach (['master', 'admin'] as $role) {
             $staff[$role] = Employee::firstOrCreate(['email' => "$role@atelier.test"], [
                 'role' => $role, 'password' => Hash::make("demo-$role"),

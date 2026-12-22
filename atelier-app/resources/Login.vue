@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useForm } from '@inertiajs/vue3'
+defineProps<{ stand: boolean }>()
 const form = useForm({ email: '', password: '' })
 </script>
 
@@ -13,6 +14,6 @@ const form = useForm({ email: '', password: '' })
       <p v-if="form.hasErrors" role="alert">Проверьте почту и пароль</p>
       <button :disabled="form.processing">Войти</button>
     </form>
-    <p>Локальная версия · Только тестовые данные</p>
+    <p>{{ stand ? 'Закрытый стенд' : 'Локальная версия' }} · Только тестовые данные</p>
   </main>
 </template>
