@@ -1,5 +1,6 @@
 // Дымовая проверка закрытого стенда в браузере: Basic Auth, вход обеих ролей, заказ и платёж,
-// выдача мастеру без финансов, раздел «Сотрудники» только у администратора, заявка с формы с файлом, cookie, выход.
+// выдача мастеру без финансов, раздел «Сотрудники» только у администратора, заявка с формы с файлом,
+// страница входа в кабинет клиентки (без отправки письма), cookie, выход.
 // Создаёт один синтетический заказ и одну заявку.
 //   STAND_URL=https://… STAND_BASIC=user:pass STAND_ADMIN=email:pass STAND_MASTER=email:pass node tests/stand.mjs
 import { chromium } from 'playwright'
@@ -76,12 +77,20 @@ try {
   await guest.getByLabel('Изделие', { exact: true }).fill(wanted)
   await guest.getByLabel('Имя и фамилия').fill('Тест Стендова')
   await guest.getByLabel('Телефон').fill('+70000000000')
+  await guest.getByLabel('Почта').fill('stand-check@example.test')
   await guest.getByLabel('Фото или эскизы').setInputFiles([{ name: 'эскиз.png', mimeType: 'image/png', buffer: png }])
   await guest.getByText('Даю согласие на обработку').click()
   assert(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await guest.waitForTimeout(3500)
   await guest.getByRole('button', { name: 'Отправить заявку' }).click()
   await guest.getByRole('heading', { name: /Заявка № \d+ принята/ }).waitFor()
+  // Кабинет клиентки: без входа — страница входа; почта без заказа получает тот же ответ, письмо не уходит.
+  await guest.goto(base + '/kabinet')
+  assert.equal(guest.url(), base + '/kabinet/vhod')
+  await guest.getByLabel('Почта').fill('nobody-' + mark + '@example.test')
+  await guest.getByRole('button', { name: 'Получить код' }).click()
+  await guest.getByLabel('Код из письма').waitFor()
+  assert(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await guestContext.close()
   const sent = (await (await admin.request.get(base, { headers: { 'X-Inertia': 'true' } })).json()).props.requests
     .find(r => r.garment === wanted)
@@ -109,7 +118,7 @@ try {
   await master.getByText('Выйти').click()
   await master.waitForURL(base + '/login')
   assert.equal((await master.request.get(base + '/', { maxRedirects: 0 })).status(), 302)
-  console.log('OK stand: basic auth, admin and master login, order and payment, master without finance, staff section admin only, request form with file, cookies, logout:', garment)
+  console.log('OK stand: basic auth, admin and master login, order and payment, master without finance, staff section admin only, request form with file, client cabinet login page, cookies, logout:', garment)
 } catch (error) {
   for (const [i, page] of browser.contexts().flatMap(c => c.pages()).entries()) {
     await page.screenshot({ path: `stand-failure-${i}.png` }).catch(() => {})

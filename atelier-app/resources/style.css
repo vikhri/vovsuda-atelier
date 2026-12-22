@@ -71,9 +71,14 @@ nav a[aria-current] { text-decoration:none; color:#111 }
 .drop p { margin:8px 0; font-size:14px }
 .drop ul { list-style:none; padding:0; margin:8px 0; display:grid; gap:6px; font-size:15px }
 .drop li { display:flex; justify-content:space-between; gap:10px }
+.hint { display:block; font-size:14px; color:#6c645c; margin-top:4px }
 .trap { position:absolute; left:-10000px; width:1px; height:1px; overflow:hidden }
 progress { width:100% }
 .files { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 }
 .files img { width:88px; height:88px; object-fit:cover; display:block; border:1px solid #e3dfda }
 .request { border-left:3px solid #6c645c; padding-left:12px }
 h2 { font-weight:400; font-size:24px; margin:8px 0 }
+.cabinet { width:min(100% - 36px,640px) }
+.order { border-top:1px solid #c9c3bc; padding:14px 0 6px; overflow-wrap:anywhere }
+.order:last-of-type { border-bottom:1px solid #c9c3bc }
+.order > .row { padding:3px 0 }

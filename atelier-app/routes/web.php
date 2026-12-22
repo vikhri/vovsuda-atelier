@@ -1,5 +1,7 @@
 <?php
 
+use App\ClientController;
+use App\ClientSession;
 use App\HandoverController;
 use App\MeetingController;
 use App\OrderController;
@@ -36,6 +38,18 @@ Route::prefix('atelier')->group(function () {
     Route::post('zayavka', [RequestController::class, 'store'])->middleware('throttle:atelier-request');
     Route::get('zayavka/prinyata', [RequestController::class, 'thanks']);
 
+    // Кабинет клиентки: вход по коду из письма, свои заказы и встречи.
+    Route::prefix('kabinet')->group(function () {
+        Route::get('vhod', [ClientController::class, 'login']);
+        Route::post('kod', [ClientController::class, 'code']);
+        Route::post('vhod', [ClientController::class, 'verify']);
+        Route::post('vyhod', [ClientController::class, 'logout']);
+        Route::middleware(ClientSession::class)->group(function () {
+            Route::get('/', [ClientController::class, 'index']);
+            Route::post('orders/{id}/meetings/{meeting}', [ClientController::class, 'meeting'])->whereNumber(['id', 'meeting']);
+        });
+    });
+
     Route::middleware(['auth', StaffSession::class])->group(function () {
         Route::post('logout', function (Request $request) {
             StaffSession::end($request);
@@ -43,6 +57,7 @@ Route::prefix('atelier')->group(function () {
         });
         Route::get('/', [OrderController::class, 'index']);
         Route::post('orders', [OrderController::class, 'store']);
+        Route::post('orders/{id}/email', [OrderController::class, 'email'])->whereNumber('id');
         Route::post('orders/{id}/payments', [OrderController::class, 'payment'])->whereNumber('id');
         Route::post('orders/{id}/stage', [OrderController::class, 'stage'])->whereNumber('id');
         Route::post('orders/{id}/stage/undo', [OrderController::class, 'undo'])->whereNumber('id');

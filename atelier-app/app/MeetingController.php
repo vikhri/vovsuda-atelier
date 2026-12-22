@@ -17,11 +17,12 @@ class MeetingController
         return str_replace('T', ' ', $value);
     }
 
-    private static function record(int $meeting, ?string $from, string $to, string $at, ?string $note, int $by): void
+    /** Запись в историю встречи. Без сотрудника ($by = null) автор — клиентка. */
+    private static function record(int $meeting, ?string $from, string $to, string $at, ?string $note, ?int $by): void
     {
         DB::table('order_meeting_changes')->insert([
             'meeting_id' => $meeting, 'from_status' => $from, 'to_status' => $to, 'starts_at' => $at,
-            'note' => $note, 'created_by' => $by, 'created_at' => now(),
+            'note' => $note, 'created_by' => $by, 'by_client' => $by === null, 'created_at' => now(),
         ]);
     }
 
@@ -67,12 +68,23 @@ class MeetingController
             'starts_at' => ['exclude_unless:action,move', ...self::WHEN],
             'note' => ['exclude_unless:action,request', 'required', 'string', 'max:500'],
         ]);
-        [$allowed, $to, $master] = Fittings::ACTIONS[$data['action']];
+        $master = Fittings::ACTIONS[$data['action']][2];
         $user = $request->user();
         abort_unless($user->isAdmin() || ($master && $user->role === 'master'), 403);
         $at = isset($data['starts_at']) ? self::when($data['starts_at']) : null;
 
-        DB::transaction(function () use ($user, $id, $meeting, $data, $allowed, $to, $at) {
+        self::change($id, $meeting, $data['action'], $data['from'], $at, $data['note'] ?? null, $user->id);
+        return redirect('/atelier');
+    }
+
+    /**
+     * Смена состояния встречи по правилам Fittings::ACTIONS. Права проверяет вызывающая сторона.
+     * $by = null — действие клиентки из кабинета.
+     */
+    public static function change(int $id, int $meeting, string $action, string $from, ?string $at, ?string $note, ?int $by): void
+    {
+        [$allowed, $to] = Fittings::ACTIONS[$action];
+        DB::transaction(function () use ($id, $meeting, $from, $allowed, $to, $at, $note, $by) {
             $order = Orders::lock($id);
             $row = self::find($id, $meeting);
             if ($row->status === $to && ($at === null || $row->starts_at === $at)) {
@@ -81,14 +93,13 @@ class MeetingController
             if (Handover::frozen($order)) {
                 Orders::reject('action', 'Изделие уже выдано');
             }
-            if ($row->status !== $data['from'] || !in_array($row->status, $allowed, true)) {
-                Orders::reject('action', 'Встреча уже изменена, обновите очередь');
+            if ($row->status !== $from || !in_array($row->status, $allowed, true)) {
+                Orders::reject('action', 'Встреча уже изменена, обновите страницу');
             }
             $starts = $at ?? $row->starts_at;
             DB::table('order_meetings')->where('id', $meeting)->update(['status' => $to, 'starts_at' => $starts]);
-            self::record($meeting, $row->status, $to, $starts, $data['note'] ?? null, $user->id);
+            self::record($meeting, $row->status, $to, $starts, $note, $by);
         });
-        return redirect('/atelier');
     }
 
     /** Итог состоявшейся примерки: правки и решение. Стадия меняется через Workflow. */

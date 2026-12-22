@@ -1,7 +1,7 @@
 import { chromium } from 'playwright'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import assert from 'node:assert/strict'
 
@@ -9,6 +9,8 @@ const env = { ...process.env, APP_ENV: 'testing', DB_CONNECTION: 'mysql',
   DB_URL: 'mysql://invalid.invalid/ignored', DB_DATABASE: 'ignored' }
 const demo = readFileSync('database/demo.sqlite')
 execFileSync('php', ['setup.php'], { env, stdio: 'inherit' })
+// Счётчики попыток (вход, заявки, коды) живут в файловом кеше: каждый прогон начинается с чистых.
+execFileSync('php', ['artisan', 'cache:clear', '--quiet'], { env, stdio: 'inherit' })
 const socket = createServer()
 await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve))
 const host = '127.0.0.1:' + socket.address().port
@@ -335,6 +337,7 @@ try {
   await guest.getByLabel('Изделие', { exact: true }).fill(wanted)
   await guest.getByLabel('Имя и фамилия').fill('Вера Заявкина')
   await guest.getByLabel('Телефон').fill('+7 000 000-00-07')
+  await guest.getByLabel('Почта').fill('Vera.Zayavkina@Example.test')
   await guest.getByLabel('Когда нужно изделие').fill('2031-06-01')
   await guest.getByLabel('Пожелания').fill('Длина миди')
   await guest.getByLabel('Ссылка на пример').fill('https://example.test/look')
@@ -356,7 +359,7 @@ try {
     if (wait) await guest.waitForTimeout(3100)
     const token = (await guest.context().cookies()).find(c => c.name === 'vovsuda_atelier_xsrf_testing')
     const multipart = { uuid: uuid ?? props.uuid, started: props.started, service: 'repair', customer: 'Тест Прямая',
-      phone: '+70000000098', garment: 'Прямая заявка', consent_pd: '1', ...fields }
+      phone: '+70000000098', email: 'pryamaya@example.test', garment: 'Прямая заявка', consent_pd: '1', ...fields }
     files.forEach((file, i) => { multipart[`files[${i}]`] = file })
     const response = await guest.request.post(base + '/zayavka', { multipart, maxRedirects: 0,
       headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token.value) } })
@@ -371,6 +374,7 @@ try {
   const six = Array.from({ length: 6 }, (_, i) => ({ name: i + '.png', mimeType: 'image/png', buffer: png }))
   assert.equal((await apply({ garment: direct + ' шесть' }, six, false))[0], 422)
   assert.equal((await apply({ garment: direct + ' без согласия', consent_pd: '0' }, [], false))[0], 422)
+  assert.equal((await apply({ garment: direct + ' без почты', email: '' }, [], false))[0], 422)
   assert.equal((await apply({ garment: direct + ' ловушка', website: 'https://spam.test' }, [], false))[0], 302)
   assert.equal((await apply({ garment: direct + ' быстро' }, [], false))[0], 302)
 
@@ -381,6 +385,7 @@ try {
     [wanted, 'custom', 'new', 'telegram', '2031-06-01', { source: 'test-ads', campaign: 'spring' }])
   assert.deepEqual(sent.files.map(f => [f.name, f.image]), [['эскиз.png', true], ['мерки.pdf', false]])
   assert(sent.consent_pd_at && sent.consent_pd_version && sent.consent_marketing_at === null)
+  assert.equal(sent.email, 'vera.zayavkina@example.test')
   assert.equal(requests.filter(r => r.garment === direct).length, 1)
   assert(!requests.some(r => r.garment.startsWith(direct + ' ')))
   const directRequest = requests.find(r => r.garment === direct)
@@ -415,6 +420,7 @@ try {
   assert(!requests.some(r => r.id === requestId))
   const made = (await queue(master)).find(o => o.garment === wanted)
   assert.deepEqual([made.attachments.length, made.reference, made.service], [2, 'https://example.test/look', 'custom'])
+  assert.equal((await byId(admin, made.id)).email, 'vera.zayavkina@example.test')
   assert.equal((await master.request.get(base + made.attachments[0].url.slice('/atelier'.length))).status(), 200)
   assert.equal(await post(admin, '/orders', { customer: 'Т', phone: '+70000000000', garment: 'Дубль', service: 'repair',
     due: '2031-06-01', price: '1', deposit: '0', request_id: requestId }), 422)
@@ -562,6 +568,154 @@ try {
   assert(staff.every(e => !('password' in e) && !('invite_token' in e)))
   for (const page of [hirePage, other, stale]) await page.context().close()
 
+  // #8: кабинет клиентки — вход по коду из письма, свои заказы, оплаты и встречи, изоляция от чужих и от сотрудников.
+  const tag = randomUUID().slice(0, 8)
+  const mine = 'klientka-' + tag + '@example.test'
+  const stranger = 'drugaya-' + tag + '@example.test'
+  const third = 'tretya-' + tag + '@example.test'
+  const own = 'Кабинетное платье ' + tag
+  for (const [garment, email] of [[own, mine.toUpperCase()], [own + ' чужое', stranger], [own + ' третье', third]]) {
+    assert.equal(await post(admin, '/orders', { customer: 'Клиентка Кабинетова', phone: '+70000000011', email, garment,
+      service: 'pattern', due: '2031-07-01', price: '20000', deposit: '10000', notes: 'Секретная заметка ' + tag }), 302)
+  }
+  const ownOrder = (await queue(admin)).find(o => o.garment === own)
+  const otherOrder = (await queue(admin)).find(o => o.garment === own + ' чужое')
+  assert.equal(ownOrder.email, mine)
+  assert.equal(await post(admin, '/orders/' + ownOrder.id + '/payments', { uuid: randomUUID(), amount: '10000' }), 302)
+  assert.equal(await post(admin, '/orders/' + ownOrder.id + '/meetings', { starts_at: '2031-06-10T12:00' }), 302)
+  assert.equal(await post(admin, '/orders/' + otherOrder.id + '/meetings', { starts_at: '2031-06-11T12:00' }), 302)
+
+  // Письма в тесте пишутся в журнал: код берём оттуда.
+  const mailLog = 'storage/logs/mail-testing.log'
+  const mails = email => (existsSync(mailLog) ? readFileSync(mailLog, 'utf8') : '')
+    .split(/^(?=\[\d{4}-\d\d-\d\d )/m).filter(entry => entry.includes('To: ' + email))
+  const qp = text => {
+    const bytes = []
+    text = text.replace(/=\r?\n/g, '')
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '=' && /^[0-9A-F]{2}$/.test(text.slice(i + 1, i + 3))) { bytes.push(parseInt(text.slice(i + 1, i + 3), 16)); i += 2 }
+      else bytes.push(...Buffer.from(text[i]))
+    }
+    return Buffer.from(bytes).toString('utf8')
+  }
+  const codeOf = async (email, count) => {
+    for (let i = 0; i < 50; i++) {
+      const list = mails(email)
+      if (list.length >= count) return qp(list[count - 1]).match(/кабинет ателье VOVSUDA: (\d{6})/)[1]
+      await admin.waitForTimeout(100)
+    }
+    throw new Error('Нет письма для ' + email)
+  }
+  const wrong = code => String((Number(code) + 1) % 1e6).padStart(6, '0')
+  const cabinet = async page => {
+    const response = await page.request.get(base + '/kabinet', { headers: { 'X-Inertia': 'true' }, maxRedirects: 0 })
+    return response.status() === 200 ? (await response.json()).props : response.status()
+  }
+  const askCode = async (page, email) => {
+    await page.goto(base + '/kabinet')
+    assert.equal(page.url(), base + '/kabinet/vhod')
+    await page.getByLabel('Почта').fill(email)
+    await page.getByRole('button', { name: 'Получить код' }).click()
+    await page.getByLabel('Код из письма').waitFor()
+  }
+
+  const client = await fresh()
+  await askCode(client, ' ' + mine.toUpperCase() + ' ')
+  assert(await client.getByRole('button', { name: /Отправить код ещё раз через/ }).isDisabled())
+  const code = await codeOf(mine, 1)
+  assert.equal(mails(stranger).length, 0)
+  await client.getByLabel('Код из письма').fill(wrong(code))
+  await client.getByRole('button', { name: 'Войти' }).click()
+  await client.getByText('Неверный или устаревший код').waitFor()
+  await client.getByLabel('Код из письма').fill(code)
+  await client.getByRole('button', { name: 'Войти' }).click()
+  await client.getByRole('heading', { name: own }).waitFor()
+  assert(await client.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  let mineProps = await cabinet(client)
+  assert.equal(mineProps.email, mine)
+  assert.deepEqual(mineProps.orders.map(o => o.garment), [own])
+  const view = mineProps.orders[0]
+  assert.deepEqual(Object.keys(view).sort(), ['balance', 'deposit', 'due', 'garment', 'handover_method', 'id', 'meetings',
+    'paid', 'payments', 'price', 'service', 'status'])
+  assert.deepEqual([view.status, view.price, view.deposit, view.paid, view.balance, view.payments.length],
+    ['work', 2000000, 1000000, 1000000, 1000000, 1])
+  assert.deepEqual(view.meetings.map(m => [m.status, m.n, m.actions]), [['proposed', 1, ['confirm', 'request']]])
+  for (const text of [JSON.stringify(mineProps), await (await client.request.get(base + '/kabinet')).text()]) {
+    assert(!/Секретная|atelier\.test|\+700|drugaya|tretya|uuid|notes|stage/.test(text), text.slice(0, 200))
+  }
+
+  await client.getByRole('button', { name: 'Подтвердить' }).click()
+  await until(async () => (await cabinet(client)).orders[0].meetings[0].status === 'confirmed')
+  await client.getByRole('button', { name: 'Попросить перенос' }).click()
+  await client.getByLabel('Когда вам удобнее').fill('Лучше вечером в будни')
+  await client.getByRole('button', { name: 'Отправить' }).click()
+  await client.getByText('Вы попросили перенести: «Лучше вечером в будни»', { exact: false }).waitFor()
+  const answered = await byId(admin, ownOrder.id)
+  assert.equal(answered.attention, 'reschedule')
+  assert.deepEqual(answered.meetings[0].history.map(h => [h.from, h.to, h.note, h.author]), [
+    [null, 'proposed', null, 'admin@atelier.test'], ['proposed', 'confirmed', null, 'клиентка'],
+    ['confirmed', 'reschedule', 'Лучше вечером в будни', 'клиентка'],
+  ])
+  assert.deepEqual((await cabinet(client)).orders[0].meetings[0].actions, [])
+
+  // Чужой заказ, чужая встреча, действия сотрудников и маршруты сотрудников клиентке недоступны.
+  const otherMeeting = (await byId(admin, otherOrder.id)).meetings[0]
+  const mineMeeting = '/kabinet/orders/' + ownOrder.id + '/meetings/'
+  assert.equal(await post(client, '/kabinet/orders/' + otherOrder.id + '/meetings/' + otherMeeting.id, { action: 'confirm', from: 'proposed' }), 404)
+  assert.equal(await post(client, mineMeeting + otherMeeting.id, { action: 'confirm', from: 'proposed' }), 404)
+  assert.equal(await post(client, mineMeeting + view.meetings[0].id, { action: 'held', from: 'reschedule' }), 422)
+  assert.equal(await post(client, mineMeeting + view.meetings[0].id, { action: 'confirm', from: 'reschedule' }), 422)
+  assert.equal(await post(client, mineMeeting + view.meetings[0].id, { action: 'request', from: 'confirmed', note: 'Ещё' }), 302)
+  assert.equal((await byId(admin, ownOrder.id)).meetings[0].history.length, 3)
+  assert.equal(await post(client, '/orders/' + ownOrder.id + '/payments', { uuid: randomUUID(), amount: '1' }), 401)
+  assert.equal((await client.request.get(base + '/', { maxRedirects: 0 })).status(), 302)
+  assert.equal((await byId(admin, otherOrder.id)).meetings[0].status, 'proposed')
+  assert.equal(await cabinet(admin), 302)
+  assert.equal(await post(master, '/orders/' + ownOrder.id + '/email', { email: stranger }), 403)
+
+  // Смена почты в заказе сразу меняет, кто его видит; смены пишутся в историю.
+  assert.equal(await post(admin, '/orders/' + ownOrder.id + '/email', { email: third }), 302)
+  assert.deepEqual((await cabinet(client)).orders, [])
+  assert.equal(await post(client, mineMeeting + view.meetings[0].id, { action: 'confirm', from: 'reschedule' }), 404)
+  assert.equal(await post(admin, '/orders/' + ownOrder.id + '/email', { email: mine.toUpperCase() }), 302)
+  assert.equal(await post(admin, '/orders/' + ownOrder.id + '/email', { email: mine }), 302)
+  assert.deepEqual((await byId(admin, ownOrder.id)).email_history.map(h => [h.from, h.to, h.author]),
+    [[mine, third, 'admin@atelier.test'], [third, mine, 'admin@atelier.test']])
+  assert.equal((await cabinet(client)).orders.length, 1)
+
+  // Пять неверных попыток гасят код; новый код не чаще раза в минуту; на чужую почту без заказа письма нет.
+  const guess = await fresh()
+  await askCode(guess, third)
+  const thirdCode = await codeOf(third, 1)
+  for (let i = 0; i < 5; i++) assert.equal(await post(guess, '/kabinet/vhod', { code: wrong(thirdCode) }), 302)
+  assert.equal(await post(guess, '/kabinet/vhod', { code: thirdCode }), 302)
+  assert.equal(await cabinet(guess), 302)
+  assert.equal(await post(guess, '/kabinet/kod', { email: third }), 302)
+  assert.equal(mails(third).length, 1)
+  const nobody = 'nobody-' + tag + '@example.test'
+  for (let i = 0; i < 5; i++) assert.equal(await post(guess, '/kabinet/kod', { email: nobody }), 302)
+  const login8 = async page => (await (await page.request.get(base + '/kabinet/vhod', { headers: { 'X-Inertia': 'true' } })).json()).props
+  assert.deepEqual([(await login8(guess)).pending, (await login8(guess)).errors.email], [nobody, undefined])
+  assert.equal(await post(guess, '/kabinet/kod', { email: nobody }), 302)
+  assert.match((await login8(guess)).errors.email, /^Слишком много запросов/)
+  assert.equal(mails(nobody).length, 0)
+  await guess.context().close()
+
+  // Выход: прежняя cookie не действует, использованный код повторно не впускает.
+  const clientCookies = await client.context().cookies()
+  await client.getByRole('button', { name: 'Выйти' }).click()
+  await client.getByRole('button', { name: 'Получить код' }).waitFor()
+  assert.equal(await cabinet(client), 302)
+  const replayClient = await browser.newContext()
+  await replayClient.addCookies(clientCookies)
+  assert.equal((await replayClient.request.get(base + '/kabinet', { maxRedirects: 0 })).status(), 302)
+  await replayClient.close()
+  assert.equal(await post(client, '/kabinet/kod', { email: mine }), 302)
+  assert.equal(await post(client, '/kabinet/vhod', { code }), 302)
+  assert.equal(await cabinet(client), 302)
+  assert.equal(mails(mine).length, 1)
+  await client.context().close()
+
   // Выход завершает сессию на сервере: прежняя cookie не действует, сессия мастера не затронута.
   const adminCookies = await admin.context().cookies()
   await admin.getByText('Выйти').click()
@@ -573,7 +727,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, demo DB unchanged')
+  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

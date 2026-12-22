@@ -31,7 +31,8 @@ class OrderController
             ->orderBy('due')->orderByDesc('id');
 
         if ($admin) {
-            $query->addSelect('price', 'deposit', 'shipment');
+            // Почта — ключ кабинета клиентки, мастеру не передаётся.
+            $query->addSelect('price', 'deposit', 'shipment', 'email');
         }
         $orders = $query->get();
         $history = DB::table('order_stage_changes')
@@ -43,8 +44,9 @@ class OrderController
             ->leftJoin('employees', 'employees.id', '=', 'order_meetings.outcome_by')
             ->select('order_meetings.*', 'employees.email as outcome_author')
             ->orderBy('order_meetings.id')->get()->groupBy('order_id');
+        // Действия клиентки из кабинета записаны без сотрудника.
         $meetingChanges = DB::table('order_meeting_changes')
-            ->join('employees', 'employees.id', '=', 'order_meeting_changes.created_by')
+            ->leftJoin('employees', 'employees.id', '=', 'order_meeting_changes.created_by')
             ->select('order_meeting_changes.*', 'employees.email as author')
             ->orderBy('order_meeting_changes.id')->get()->groupBy('meeting_id');
         $receipt = DB::table('order_handover_changes')
@@ -81,7 +83,8 @@ class OrderController
                         ? Fittings::decisions($order->service, $order->stage) : [],
                     'history' => $meetingChanges->get($meeting->id, collect())->map(fn ($change) => [
                         'from' => $change->from_status, 'to' => $change->to_status, 'starts_at' => $change->starts_at,
-                        'note' => $change->note, 'author' => $change->author, 'created_at' => $change->created_at,
+                        'note' => $change->note, 'author' => $change->by_client ? 'клиентка' : $change->author,
+                        'created_at' => $change->created_at,
                     ])->values(),
                 ];
             })->values();
@@ -118,6 +121,16 @@ class OrderController
             $order->attachments = $source ? self::files($files->get($source->id, collect())) : [];
         }
         if ($admin) {
+            $emails = DB::table('order_email_changes')
+                ->join('employees', 'employees.id', '=', 'order_email_changes.created_by')
+                ->select('order_id', 'from_value', 'to_value', 'employees.email as author', 'order_email_changes.created_at')
+                ->orderBy('order_email_changes.id')->get()->groupBy('order_id');
+            foreach ($orders as $order) {
+                $order->email_history = $emails->get($order->id, collect())->map(fn ($change) => [
+                    'from' => $change->from_value, 'to' => $change->to_value,
+                    'author' => $change->author, 'created_at' => $change->created_at,
+                ])->values();
+            }
             $payments = DB::table('payments')->select('order_id', 'uuid', 'amount', 'created_at')
                 ->orderBy('created_at')->get()->groupBy('order_id');
             foreach ($orders as $order) {
@@ -181,6 +194,7 @@ class OrderController
         $data = $request->validate([
             'customer' => 'required|string|max:120',
             'phone' => ['required', 'string', 'regex:/^\+?[\d ()-]{7,24}$/D', 'regex:/^(?:\D*\d){7,15}\D*$/D'],
+            'email' => 'nullable|email|max:255',
             'garment' => 'required|string|max:150',
             'service' => ['required', 'string', Rule::in(array_keys(Workflow::SERVICES))],
             'notes' => 'nullable|string|max:2000',
@@ -191,6 +205,7 @@ class OrderController
         ]);
         $requestId = $data['request_id'] ?? null;
         unset($data['request_id']);
+        $data['email'] = isset($data['email']) ? ClientCodes::normalize($data['email']) : null;
         $data['price'] = $this->kopecks($data['price']);
         $data['deposit'] = $this->kopecks($data['deposit']);
         if ($data['deposit'] > $data['price']) {
@@ -224,6 +239,27 @@ class OrderController
                     'handled_by' => $request->user()->id, 'handled_at' => now(),
                 ]);
             }
+        });
+        return redirect('/atelier');
+    }
+
+    /** Почта для кабинета клиентки. Смена сразу меняет, кто видит заказ, и пишется в историю. */
+    public function email(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $email = $request->validate(['email' => 'nullable|email|max:255'])['email'] ?? null;
+        $email = $email === null ? null : ClientCodes::normalize($email);
+
+        DB::transaction(function () use ($request, $id, $email) {
+            $order = Orders::lock($id);
+            if ($order->email === $email) {
+                return; // Повтор не создаёт запись.
+            }
+            DB::table('orders')->where('id', $id)->update(['email' => $email]);
+            DB::table('order_email_changes')->insert([
+                'order_id' => $id, 'from_value' => $order->email, 'to_value' => $email,
+                'created_by' => $request->user()->id, 'created_at' => now(),
+            ]);
         });
         return redirect('/atelier');
     }

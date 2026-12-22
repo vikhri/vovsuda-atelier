@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
+import ClientEmail from './ClientEmail.vue'
 import Handover from './Handover.vue'
 import Meetings from './Meetings.vue'
 import Files from './Files.vue'
@@ -33,6 +34,8 @@ type Order = {
   deposit?: number
   balance?: number
   payments?: { uuid: string; amount: number; created_at: string }[]
+  email?: string | null
+  email_history?: { from: string | null; to: string | null; author: string; created_at: string }[]
 }
 const props = defineProps<{
   admin: boolean
@@ -50,7 +53,7 @@ const props = defineProps<{
 const search = ref('')
 const creating = ref(false)
 const form = useForm({
-  customer: '', phone: '', garment: '', service: '', due: '', notes: '', price: '', deposit: '0',
+  customer: '', phone: '', email: '', garment: '', service: '', due: '', notes: '', price: '', deposit: '0',
   request_id: null as number | null,
 })
 const source = ref<OrderRequest | null>(null)
@@ -65,7 +68,7 @@ function accept(request: OrderRequest) {
   form.reset()
   form.clearErrors()
   Object.assign(form, {
-    customer: request.customer, phone: request.phone, garment: request.garment, service: request.service,
+    customer: request.customer, phone: request.phone, email: request.email ?? '', garment: request.garment, service: request.service,
     due: request.desired_date ?? '', notes: request.wishes ?? '', request_id: request.id,
   })
   source.value = request
@@ -123,6 +126,10 @@ function save() {
           :inputmode="key === 'price' || key === 'deposit' ? 'decimal' : undefined">
         <span v-if="form.errors[key]" role="alert">Проверьте поле «{{ title }}»</span>
       </label>
+      <label class="wide">Почта клиентки · для входа в кабинет
+        <input v-model="form.email" type="email" autocomplete="off">
+        <span v-if="form.errors.email" role="alert">Проверьте почту</span>
+      </label>
       <label class="wide">Заметки для мастера · без сумм
         <textarea v-model="form.notes" rows="3" maxlength="2000"></textarea>
       </label>
@@ -167,6 +174,8 @@ function save() {
           :statuses="meetingStatuses" :stages="stages" :decisions="decisions" />
         <Handover :id="order.id" :receipt="order.handover" :admin="admin" :balance="order.balance"
           :methods="methods" :states="handoverStates" :inbound-states="inboundStates" />
+        <ClientEmail v-if="admin && order.email_history" :id="order.id" :email="order.email ?? null"
+          :history="order.email_history" />
         <Payments v-if="admin && order.payments" :id="order.id" :price="order.price!"
           :deposit="order.deposit!" :balance="order.balance!" :payments="order.payments" />
       </details>
