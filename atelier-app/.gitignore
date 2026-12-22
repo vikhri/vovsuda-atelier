@@ -1,0 +1,9 @@
+/vendor/
+/node_modules/
+/public/atelier/build/
+.env
+.env.*
+!.env.example
+/database/*.sqlite*
+/storage/
+/bootstrap/cache/

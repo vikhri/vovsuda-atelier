@@ -1,0 +1,34 @@
+<?php
+
+namespace Database\Seeders;
+
+use App\Employee;
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+
+
+class DatabaseSeeder extends Seeder
+{
+    public function run(): void
+    {
+        foreach (['master', 'admin'] as $role) {
+            $staff[$role] = Employee::firstOrCreate(['email' => "$role@atelier.test"], [
+                'role' => $role, 'password' => Hash::make("demo-$role"),
+            ]);
+        }
+
+        foreach (['Платье миди', 'Льняной жакет'] as $index => $garment) {
+            DB::table('orders')->insertOrIgnore([
+                'uuid' => '00000000-0000-4000-8000-00000000000'.$index,
+                'customer' => ['Анна Примерова', 'Ирина Тестова'][$index],
+                'phone' => '+7000000000'.$index,
+                'garment' => $garment,
+                'due' => today()->addDays(4 + $index)->toDateString(),
+                'notes' => ['Уточнить длину на примерке', 'Ткань клиентки'][$index],
+                'price' => 2500000, 'deposit' => $index * 750000,
+                'created_by' => $staff['admin']->id, 'created_at' => now(),
+            ]);
+        }
+    }
+}
