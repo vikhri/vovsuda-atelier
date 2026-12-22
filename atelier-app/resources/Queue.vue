@@ -3,10 +3,12 @@ import { computed, ref } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import Handover from './Handover.vue'
 import Meetings from './Meetings.vue'
+import Files from './Files.vue'
 import Payments from './Payments.vue'
+import Requests from './Requests.vue'
 import Shell from './Shell.vue'
 import Stage from './Stage.vue'
-import { changedAt, meetingTitle, when, type Meeting, type Receipt } from './format'
+import { changedAt, meetingTitle, when, type Attachment, type Meeting, type OrderRequest, type Receipt } from './format'
 
 type Order = {
   id: number
@@ -25,6 +27,8 @@ type Order = {
   can_meet: boolean
   attention: 'reschedule' | 'outcome' | null
   handover: Receipt
+  reference: string | null
+  attachments: Attachment[]
   price?: number
   deposit?: number
   balance?: number
@@ -40,12 +44,34 @@ const props = defineProps<{
   methods: Record<string, string>
   handoverStates: Record<string, string>
   inboundStates: Record<string, string>
+  requests?: OrderRequest[]
+  heard?: Record<string, string>
 }>()
 const search = ref('')
 const creating = ref(false)
 const form = useForm({
   customer: '', phone: '', garment: '', service: '', due: '', notes: '', price: '', deposit: '0',
+  request_id: null as number | null,
 })
+const source = ref<OrderRequest | null>(null)
+function toggle() {
+  form.reset()
+  form.clearErrors()
+  source.value = null
+  creating.value = !creating.value
+}
+/** Заказ из заявки: контакты, изделие, услуга, срок и пожелания переносятся в форму, цену вносит администратор. */
+function accept(request: OrderRequest) {
+  form.reset()
+  form.clearErrors()
+  Object.assign(form, {
+    customer: request.customer, phone: request.phone, garment: request.garment, service: request.service,
+    due: request.desired_date ?? '', notes: request.wishes ?? '', request_id: request.id,
+  })
+  source.value = request
+  creating.value = true
+  scrollTo(0, 0)
+}
 const fields = [
   ['customer', 'Имя и фамилия', 'text'], ['phone', 'Телефон', 'tel'],
   ['garment', 'Изделие', 'text'], ['due', 'Дата выдачи', 'date'],
@@ -68,6 +94,7 @@ const date = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', yea
 function save() {
   form.post('/atelier/orders', { onSuccess() {
     form.reset()
+    source.value = null
     search.value = ''
     creating.value = false
   } })
@@ -79,9 +106,11 @@ function save() {
     <small>Ателье / Тестовая версия</small>
     <div class="row">
       <h1>{{ creating ? 'Новый заказ' : 'Очередь' }}</h1>
-      <button v-if="admin" @click="creating = !creating">{{ creating ? 'К очереди' : '+ Новый заказ' }}</button>
+      <button v-if="admin" @click="toggle">{{ creating ? 'К очереди' : '+ Новый заказ' }}</button>
     </div>
     <form v-if="admin && creating" class="create" @submit.prevent="save">
+      <p v-if="source" class="wide">Из заявки № {{ source.id }}. Вложения и пример останутся в карточке заказа.</p>
+      <p v-if="form.errors.request_id" class="wide" role="alert">{{ form.errors.request_id }}</p>
       <label class="wide">Вид услуги
         <select v-model="form.service" required>
           <option value="" disabled>Выберите услугу</option>
@@ -101,6 +130,7 @@ function save() {
       <button :disabled="form.processing">Создать заказ</button>
     </form>
     <template v-else>
+      <Requests v-if="admin && requests" :requests="requests" :services="services" :heard="heard ?? {}" @accept="accept" />
       <input v-model="search" type="search" aria-label="Поиск" placeholder="Номер, имя, изделие, стадия или встреча">
       <div class="row meta"><span>Заказов · {{ visible.length }}</span>
         <button class="link" @click="router.reload()">Обновить</button>
@@ -117,6 +147,9 @@ function save() {
         <p class="service">{{ services[order.service] ?? order.service }}</p>
         <a :href="'tel:' + order.phone.replace(/[^+0-9]/g, '')">{{ order.phone }}</a>
         <p class="notes">{{ order.notes || 'Нет рабочих заметок' }}</p>
+        <p v-if="order.reference">Пример:
+          <a :href="order.reference" target="_blank" rel="noopener noreferrer nofollow">{{ order.reference }}</a></p>
+        <Files :files="order.attachments" />
         <section class="stage">
           <div class="row">Стадия <b>{{ stage(order.stage) }}</b></div>
           <p v-if="order.frozen" class="history">Изделие у клиентки или в доставке, стадия закрыта</p>

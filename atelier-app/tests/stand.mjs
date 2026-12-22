@@ -1,5 +1,6 @@
 // Дымовая проверка закрытого стенда в браузере: Basic Auth, вход обеих ролей, заказ и платёж,
-// выдача мастеру без финансов, раздел «Сотрудники» только у администратора, cookie, выход. Создаёт один синтетический заказ.
+// выдача мастеру без финансов, раздел «Сотрудники» только у администратора, заявка с формы с файлом, cookie, выход.
+// Создаёт один синтетический заказ и одну заявку.
 //   STAND_URL=https://… STAND_BASIC=user:pass STAND_ADMIN=email:pass STAND_MASTER=email:pass node tests/stand.mjs
 import { chromium } from 'playwright'
 import { randomUUID } from 'node:crypto'
@@ -63,6 +64,32 @@ try {
   const order = (await queue(admin)).find(o => o.garment === garment)
   assert.deepEqual([order.balance, order.payments.length], [1100000, 1])
 
+  // Заявка с формы гостем (за Basic Auth стенда): файл, подтверждение, заявка и вложение у администратора.
+  const guestContext = await browser.newContext({ httpCredentials: { username, password }, viewport: { width: 360, height: 800 } })
+  const guest = await guestContext.newPage()
+  guest.setDefaultTimeout(15000)
+  await guest.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
+  await guest.goto(base + '/zayavka?utm_source=stand-check')
+  const wanted = 'Стендовая заявка ' + mark
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
+  await guest.getByLabel('Что нужно сделать').selectOption('repair')
+  await guest.getByLabel('Изделие', { exact: true }).fill(wanted)
+  await guest.getByLabel('Имя и фамилия').fill('Тест Стендова')
+  await guest.getByLabel('Телефон').fill('+70000000000')
+  await guest.getByLabel('Фото или эскизы').setInputFiles([{ name: 'эскиз.png', mimeType: 'image/png', buffer: png }])
+  await guest.getByText('Даю согласие на обработку').click()
+  assert(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await guest.waitForTimeout(3500)
+  await guest.getByRole('button', { name: 'Отправить заявку' }).click()
+  await guest.getByRole('heading', { name: /Заявка № \d+ принята/ }).waitFor()
+  await guestContext.close()
+  const sent = (await (await admin.request.get(base, { headers: { 'X-Inertia': 'true' } })).json()).props.requests
+    .find(r => r.garment === wanted)
+  assert.deepEqual([sent.status, sent.utm, sent.files.length], ['new', { source: 'stand-check' }, 1])
+  const file = await admin.request.get(origin + sent.files[0].url)
+  assert.deepEqual([file.status(), file.headers()['content-type']], [200, 'image/png'])
+  assert.deepEqual(await file.body(), png)
+
   const master = await login('master')
   await master.getByText(garment, { exact: true }).click()
   const html = await (await master.request.get(base)).text()
@@ -76,11 +103,13 @@ try {
   await admin.getByRole('heading', { name: 'Сотрудники' }).waitFor()
   assert.equal(await master.getByRole('link', { name: 'Сотрудники' }).count(), 0)
   assert.equal((await master.request.get(base + '/staff')).status(), 403)
+  assert.equal((await master.request.get(origin + sent.files[0].url)).status(), 403)
+  assert(!('requests' in (await (await master.request.get(base, { headers: { 'X-Inertia': 'true' } })).json()).props))
 
   await master.getByText('Выйти').click()
   await master.waitForURL(base + '/login')
   assert.equal((await master.request.get(base + '/', { maxRedirects: 0 })).status(), 302)
-  console.log('OK stand: basic auth, admin and master login, order and payment, master without finance, staff section admin only, cookies, logout:', garment)
+  console.log('OK stand: basic auth, admin and master login, order and payment, master without finance, staff section admin only, request form with file, cookies, logout:', garment)
 } catch (error) {
   for (const [i, page] of browser.contexts().flatMap(c => c.pages()).entries()) {
     await page.screenshot({ path: `stand-failure-${i}.png` }).catch(() => {})

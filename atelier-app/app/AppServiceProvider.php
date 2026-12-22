@@ -33,6 +33,8 @@ class AppServiceProvider extends ServiceProvider
         config([
             'app.debug' => false,
             'filesystems.disks.local.serve' => false,
+            // Вложения заявок: закрытый диск вне public, выдача только через RequestController::file.
+            'filesystems.disks.local.root' => storage_path('app/private'),
             'database.default' => 'atelier',
             'session.driver' => 'file',
             'session.cookie' => 'vovsuda_atelier_'.$env,
@@ -55,6 +57,8 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(5)->by(Str::lower(trim((string) $request->input('email'))).'|'.$request->ip()),
             Limit::perMinute(30)->by($request->ip()),
         ]);
+        // Заявки с формы: 30 в час с одного адреса, остальное отсекают ловушка и время заполнения.
+        RateLimiter::for('atelier-request', fn (Request $request) => Limit::perHour(30)->by($request->ip()));
         // Кто вошёл, для шапки: имя (без имени — почта) и признак администратора.
         Inertia::share('me', fn () => ($user = Auth::user()) ? [
             'name' => $user->name ?: $user->email, 'admin' => $user->isAdmin(),

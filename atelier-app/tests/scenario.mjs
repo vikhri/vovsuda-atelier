@@ -14,7 +14,8 @@ await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve))
 const host = '127.0.0.1:' + socket.address().port
 await new Promise(resolve => socket.close(resolve))
 const base = 'http://' + host + '/atelier'
-const server = spawn('php', ['-S', host, '-t', 'public', 'public/index.php'], { env })
+// Лимиты загрузки как на стенде: 5 файлов по 10 МБ.
+const server = spawn('php', ['-d', 'upload_max_filesize=10M', '-d', 'post_max_size=60M', '-S', host, '-t', 'public', 'public/index.php'], { env })
 server.stderr.on('data', data => {
   if (!/Accepted|Closing|\[200\]/.test(data)) console.error(data.toString())
 })
@@ -320,12 +321,110 @@ try {
   if (process.env.ATELIER_SCREENSHOT) {
     await master.screenshot({ path: process.env.ATELIER_SCREENSHOT, fullPage: true })
   }
+  // #7: заявка с формы гостем — файлы, UTM, согласия; дубли, спам, права на вложения, заказ из заявки.
+  const guest = await browser.newPage({ viewport: { width: 360, height: 800 } })
+  guest.setDefaultTimeout(6500)
+  guest.on('pageerror', console.error)
+  await guest.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort())
+  await guest.goto(base + '/zayavka?utm_source=test-ads&utm_campaign=spring')
+  assert(guest.url().startsWith(base + '/zayavka'))
+  const wanted = 'Заявочное платье ' + randomUUID().slice(0, 8)
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')
+  await guest.getByLabel('Что нужно сделать').selectOption('custom')
+  await guest.getByLabel('Изделие', { exact: true }).fill(wanted)
+  await guest.getByLabel('Имя и фамилия').fill('Вера Заявкина')
+  await guest.getByLabel('Телефон').fill('+7 000 000-00-07')
+  await guest.getByLabel('Когда нужно изделие').fill('2031-06-01')
+  await guest.getByLabel('Пожелания').fill('Длина миди')
+  await guest.getByLabel('Ссылка на пример').fill('https://example.test/look')
+  const picker = guest.getByLabel('Фото или эскизы')
+  await picker.setInputFiles([{ name: 'эскиз.png', mimeType: 'image/png', buffer: png },
+    { name: 'мерки.pdf', mimeType: 'application/pdf', buffer: pdf }])
+  await picker.setInputFiles([{ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }])
+  await guest.getByText('подходят только JPG').waitFor()
+  await guest.getByLabel('Откуда вы о нас узнали').selectOption('telegram')
+  await guest.getByText('Даю согласие на обработку').click()
+  assert(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await guest.waitForTimeout(3100)
+  await guest.getByRole('button', { name: 'Отправить заявку' }).click()
+  const thanks = await guest.getByRole('heading', { name: /Заявка № \d+ принята/ }).textContent()
+  const requestId = Number(thanks.match(/\d+/)[0])
+
+  const apply = async (fields = {}, files = [], wait = true, uuid) => {
+    const props = (await (await guest.request.get(base + '/zayavka', { headers: { 'X-Inertia': 'true' } })).json()).props
+    if (wait) await guest.waitForTimeout(3100)
+    const token = (await guest.context().cookies()).find(c => c.name === 'vovsuda_atelier_xsrf_testing')
+    const multipart = { uuid: uuid ?? props.uuid, started: props.started, service: 'repair', customer: 'Тест Прямая',
+      phone: '+70000000098', garment: 'Прямая заявка', consent_pd: '1', ...fields }
+    files.forEach((file, i) => { multipart[`files[${i}]`] = file })
+    const response = await guest.request.post(base + '/zayavka', { multipart, maxRedirects: 0,
+      headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token.value) } })
+    return [response.status(), multipart.uuid]
+  }
+  const direct = 'Прямая заявка ' + randomUUID().slice(0, 8)
+  const [created, key] = await apply({ garment: direct })
+  assert.equal(created, 302)
+  assert.equal((await apply({ garment: direct }, [], false, key))[0], 302)
+  const fake = { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('<?php echo 1;') }
+  assert.equal((await apply({ garment: direct + ' файл' }, [fake], false))[0], 422)
+  const six = Array.from({ length: 6 }, (_, i) => ({ name: i + '.png', mimeType: 'image/png', buffer: png }))
+  assert.equal((await apply({ garment: direct + ' шесть' }, six, false))[0], 422)
+  assert.equal((await apply({ garment: direct + ' без согласия', consent_pd: '0' }, [], false))[0], 422)
+  assert.equal((await apply({ garment: direct + ' ловушка', website: 'https://spam.test' }, [], false))[0], 302)
+  assert.equal((await apply({ garment: direct + ' быстро' }, [], false))[0], 302)
+
+  const requestsOf = async () => (await (await admin.request.get(base, { headers: { 'X-Inertia': 'true' } })).json()).props.requests
+  let requests = await requestsOf()
+  const sent = requests.find(r => r.id === requestId)
+  assert.deepEqual([sent.garment, sent.service, sent.status, sent.heard_from, sent.desired_date.slice(0, 10), sent.utm],
+    [wanted, 'custom', 'new', 'telegram', '2031-06-01', { source: 'test-ads', campaign: 'spring' }])
+  assert.deepEqual(sent.files.map(f => [f.name, f.image]), [['эскиз.png', true], ['мерки.pdf', false]])
+  assert(sent.consent_pd_at && sent.consent_pd_version && sent.consent_marketing_at === null)
+  assert.equal(requests.filter(r => r.garment === direct).length, 1)
+  assert(!requests.some(r => r.garment.startsWith(direct + ' ')))
+  const directRequest = requests.find(r => r.garment === direct)
+
+  // Вложения: гостю — вход, мастеру до заказа — 403, администратору — файл с защитными заголовками.
+  assert(!('requests' in (await (await master.request.get(base, { headers: { 'X-Inertia': 'true' } })).json()).props))
+  assert.equal((await guest.request.get(base + sent.files[0].url.slice('/atelier'.length), { maxRedirects: 0 })).status(), 302)
+  assert.equal((await master.request.get(base + sent.files[0].url.slice('/atelier'.length))).status(), 403)
+  const image = await admin.request.get(base + sent.files[0].url.slice('/atelier'.length))
+  assert.deepEqual([image.status(), image.headers()['content-type'], image.headers()['x-content-type-options']],
+    [200, 'image/png', 'nosniff'])
+  assert.deepEqual(await image.body(), png)
+  assert.match((await admin.request.get(base + sent.files[1].url.slice('/atelier'.length))).headers()['content-disposition'], /^attachment/)
+  assert.equal(await post(master, `/requests/${directRequest.id}/status`, { from: 'new', to: 'closed' }), 403)
+  assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'new', to: 'closed' }), 302)
+  assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'new', to: 'closed' }), 302)
+  assert.equal((await requestsOf()).find(r => r.id === directRequest.id).status, 'closed')
+  assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'closed', to: 'new' }), 302)
+
+  // Заказ из заявки в интерфейсе администратора: поля переносятся, вложения видит мастер.
+  await admin.getByText('Обновить').click()
+  const requestCard = admin.locator('details.request', { has: admin.getByText(wanted, { exact: true }) })
+  await requestCard.locator('summary').click()
+  assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await requestCard.getByRole('button', { name: 'Создать заказ' }).click()
+  assert.deepEqual([await admin.getByLabel('Изделие').inputValue(), await admin.getByLabel('Дата выдачи').inputValue()],
+    [wanted, '2031-06-01'])
+  await admin.getByLabel('Стоимость').fill('5000')
+  await admin.locator('form.create').getByRole('button', { name: 'Создать заказ' }).click()
+  await admin.getByRole('heading', { name: 'Очередь' }).waitFor()
+  requests = await requestsOf()
+  assert(!requests.some(r => r.id === requestId))
+  const made = (await queue(master)).find(o => o.garment === wanted)
+  assert.deepEqual([made.attachments.length, made.reference, made.service], [2, 'https://example.test/look', 'custom'])
+  assert.equal((await master.request.get(base + made.attachments[0].url.slice('/atelier'.length))).status(), 200)
+  assert.equal(await post(admin, '/orders', { customer: 'Т', phone: '+70000000000', garment: 'Дубль', service: 'repair',
+    due: '2031-06-01', price: '1', deposit: '0', request_id: requestId }), 422)
+  await guest.close()
   const orders = await queue(master)
   assert(orders.some(o => o.id === initial.id))
   for (const order of orders) {
     assert.deepEqual(Object.keys(order).sort(),
-      ['attention','can_meet','customer','due','frozen','garment','handover','history','id','meetings','moves',
-        'notes','phone','service','stage','undo'])
+      ['attachments','attention','can_meet','customer','due','frozen','garment','handover','history','id','meetings','moves',
+        'notes','phone','reference','service','stage','undo'])
   }
   const html = await (await master.request.get(base)).text()
   assert(!/price|deposit|payments|balance|shipment|1300051|0000-0000-42/.test(html))
@@ -474,7 +573,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, demo DB unchanged')
+  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

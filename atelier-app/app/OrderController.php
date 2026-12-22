@@ -108,6 +108,15 @@ class OrderController
             ] + ($admin ? ['shipment' => $order->shipment] : []);
             unset($order->handover_method, $order->handover_state, $order->inbound_state, $order->shipment);
         }
+        // Вложения и референс из заявки видны в карточке заказа обеим ролям.
+        $sources = DB::table('order_requests')->whereNotNull('order_id')->get(['id', 'order_id', 'reference_url'])->keyBy('order_id');
+        $files = DB::table('order_request_files')->whereIn('request_id', $sources->pluck('id'))
+            ->orderBy('id')->get(['id', 'request_id', 'name', 'mime'])->groupBy('request_id');
+        foreach ($orders as $order) {
+            $source = $sources->get($order->id);
+            $order->reference = $source?->reference_url;
+            $order->attachments = $source ? self::files($files->get($source->id, collect())) : [];
+        }
         if ($admin) {
             $payments = DB::table('payments')->select('order_id', 'uuid', 'amount', 'created_at')
                 ->orderBy('created_at')->get()->groupBy('order_id');
@@ -124,6 +133,8 @@ class OrderController
         return Inertia::render('Queue', [
             'orders' => $orders,
             'admin' => $admin,
+            // Заявки видит только администратор: мастеру этот ключ не передаётся.
+            ...($admin ? ['requests' => self::requests(), 'heard' => RequestController::HEARD] : []),
             'services' => Workflow::SERVICES,
             'stages' => Workflow::STAGES,
             'meetingStatuses' => Fittings::STATUSES,
@@ -132,6 +143,36 @@ class OrderController
             'handoverStates' => Handover::STATES,
             'inboundStates' => Handover::INBOUND,
         ]);
+    }
+
+    /** Вложения для карточки: ссылка на просмотр по правам, без пути на диске. */
+    private static function files(iterable $files): array
+    {
+        return collect($files)->map(fn ($file) => [
+            'name' => $file->name, 'image' => str_starts_with($file->mime, 'image/'),
+            'url' => '/atelier/requests/'.$file->request_id.'/files/'.$file->id,
+        ])->values()->all();
+    }
+
+    /** Новые заявки по времени поступления, затем 20 последних закрытых. */
+    private static function requests(): array
+    {
+        $rows = DB::table('order_requests')->where('status', 'new')->orderBy('id')->get()
+            ->concat(DB::table('order_requests')->where('status', 'closed')->orderByDesc('handled_at')->limit(20)->get());
+        $files = DB::table('order_request_files')->whereIn('request_id', $rows->pluck('id'))
+            ->orderBy('id')->get(['id', 'request_id', 'name', 'mime'])->groupBy('request_id');
+
+        return $rows->map(fn ($row) => [
+            'id' => $row->id, 'status' => $row->status, 'created_at' => $row->created_at,
+            'customer' => $row->customer, 'phone' => $row->phone, 'email' => $row->email,
+            'service' => $row->service, 'garment' => $row->garment, 'desired_date' => $row->desired_date,
+            'wishes' => $row->wishes, 'reference_url' => $row->reference_url, 'heard_from' => $row->heard_from,
+            'utm' => array_filter(['source' => $row->utm_source, 'medium' => $row->utm_medium,
+                'campaign' => $row->utm_campaign, 'content' => $row->utm_content, 'term' => $row->utm_term]),
+            'consent_pd_at' => $row->consent_pd_at, 'consent_pd_version' => $row->consent_pd_version,
+            'consent_marketing_at' => $row->consent_marketing_at,
+            'files' => self::files($files->get($row->id, collect())),
+        ])->values()->all();
     }
 
     public function store(Request $request)
@@ -146,14 +187,25 @@ class OrderController
             'due' => 'required|date_format:Y-m-d',
             'price' => self::MONEY,
             'deposit' => self::MONEY,
+            'request_id' => 'nullable|integer|min:1',
         ]);
+        $requestId = $data['request_id'] ?? null;
+        unset($data['request_id']);
         $data['price'] = $this->kopecks($data['price']);
         $data['deposit'] = $this->kopecks($data['deposit']);
         if ($data['deposit'] > $data['price']) {
             throw ValidationException::withMessages(['deposit' => 'Предоплата больше стоимости заказа']);
         }
 
-        DB::transaction(function () use ($request, $data) {
+        DB::transaction(function () use ($request, $data, $requestId) {
+            // Заказ из заявки: заявка должна быть новой, иначе её уже приняли или закрыли.
+            if ($requestId) {
+                $source = DB::table('order_requests')->lockForUpdate()->find($requestId);
+                abort_unless($source, 404);
+                if ($source->status !== 'new') {
+                    Orders::reject('request_id', 'Заявка уже обработана, обновите очередь');
+                }
+            }
             $id = DB::table('orders')->insertGetId($data + [
                 'uuid' => Str::uuid()->toString(),
                 'stage' => Workflow::FIRST,
@@ -166,6 +218,12 @@ class OrderController
                 'order_id' => $id, 'from_stage' => null, 'to_stage' => Workflow::FIRST,
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
+            if ($requestId) {
+                DB::table('order_requests')->where('id', $requestId)->update([
+                    'status' => 'accepted', 'order_id' => $id,
+                    'handled_by' => $request->user()->id, 'handled_at' => now(),
+                ]);
+            }
         });
         return redirect('/atelier');
     }

@@ -35,3 +35,25 @@ export const when = (local: string) => slot.format(new Date(local.replace(' ', '
 const ordinal = ['Первая', 'Вторая', 'Третья', 'Четвёртая', 'Пятая']
 export const meetingTitle = (meeting: Meeting) => meeting.n
   ? (ordinal[meeting.n - 1] ?? meeting.n + '-я') + ' примерка' : 'Примерка'
+
+export type Attachment = { name: string; image: boolean; url: string }
+
+export type OrderRequest = {
+  id: number
+  status: 'new' | 'closed'
+  created_at: string
+  customer: string
+  phone: string
+  email: string | null
+  service: string
+  garment: string
+  desired_date: string | null
+  wishes: string | null
+  reference_url: string | null
+  heard_from: string | null
+  utm: Record<string, string>
+  consent_pd_at: string
+  consent_pd_version: string
+  consent_marketing_at: string | null
+  files: Attachment[]
+}
