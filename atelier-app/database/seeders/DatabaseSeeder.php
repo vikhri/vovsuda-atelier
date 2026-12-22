@@ -24,6 +24,7 @@ class DatabaseSeeder extends Seeder
                 'customer' => ['Анна Примерова', 'Ирина Тестова'][$index],
                 'phone' => '+7000000000'.$index,
                 'garment' => $garment,
+                'service' => ['pattern', 'custom'][$index],
                 'due' => today()->addDays(4 + $index)->toDateString(),
                 'notes' => ['Уточнить длину на примерке', 'Ткань клиентки'][$index],
                 'price' => 2500000, 'deposit' => $index * 750000,
