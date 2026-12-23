@@ -52,9 +52,10 @@ final class Orders
     public static function moveStage(object $order, string $to, int $by, ?int $reverts = null): void
     {
         DB::table('orders')->where('id', $order->id)->update(['stage' => $to]);
-        DB::table('order_stage_changes')->insert([
+        $change = DB::table('order_stage_changes')->insertGetId([
             'order_id' => $order->id, 'from_stage' => $order->stage, 'to_stage' => $to,
             'reverts_id' => $reverts, 'created_by' => $by, 'created_at' => now(),
         ]);
+        CrmSync::status($order->id, 'stage:'.$change, $to);
     }
 }

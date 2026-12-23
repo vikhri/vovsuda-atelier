@@ -9,9 +9,9 @@ use Illuminate\Validation\Rule;
 /** Выдача клиентке и входящая доставка. Правила — в Handover. */
 class HandoverController
 {
-    private static function record(int $order, string $field, ?string $from, ?string $to, int $by, ?int $reverts = null): void
+    private static function record(int $order, string $field, ?string $from, ?string $to, int $by, ?int $reverts = null): int
     {
-        DB::table('order_handover_changes')->insert([
+        return DB::table('order_handover_changes')->insertGetId([
             'order_id' => $order, 'field' => $field, 'from_value' => $from, 'to_value' => $to,
             'reverts_id' => $reverts, 'created_by' => $by, 'created_at' => now(),
         ]);
@@ -36,7 +36,10 @@ class HandoverController
                 Orders::reject('mark', 'Нужна стадия «Готово к выдаче», без открытой примерки и незаписанного итога');
             }
             DB::table('orders')->where('id', $id)->update([$field => $to]);
-            self::record($id, $field, $from, $to, $user->id);
+            $change = self::record($id, $field, $from, $to, $user->id);
+            if ($field === 'handover_state') {
+                CrmSync::status($id, 'handover:'.$change, $to);
+            }
         });
         return redirect('/atelier');
     }
@@ -62,7 +65,11 @@ class HandoverController
                 Orders::reject('change', 'Получение уже изменено, обновите очередь');
             }
             DB::table('orders')->where('id', $id)->update([$data['field'] => $top->from_value]);
-            self::record($id, $data['field'], $top->to_value, $top->from_value, $request->user()->id, $top->id);
+            $revert = self::record($id, $data['field'], $top->to_value, $top->from_value, $request->user()->id, $top->id);
+            if ($data['field'] === 'handover_state') {
+                // Отметок не осталось — в CRM возвращается стадия.
+                CrmSync::status($id, 'handover:'.$revert, $top->from_value ?? $order->stage);
+            }
         });
         return redirect('/atelier');
     }

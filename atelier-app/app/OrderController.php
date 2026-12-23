@@ -137,6 +137,12 @@ class OrderController
                 $order->payments = $payments->get($order->id, collect());
                 $order->balance = $order->price - $order->payments->sum('amount');
             }
+            if (Crm::enabled()) {
+                $crm = CrmSync::states();
+                foreach ($orders as $order) {
+                    $order->crm = $crm[$order->id];
+                }
+            }
         }
         // Запрос переноса и незаписанный итог — первыми, выданные — в конце, остальные по дате выдачи.
         $orders = $orders->sortBy(fn ($order) => [
@@ -221,8 +227,9 @@ class OrderController
                     Orders::reject('request_id', 'Заявка уже обработана, обновите очередь');
                 }
             }
+            $uuid = Str::uuid()->toString();
             $id = DB::table('orders')->insertGetId($data + [
-                'uuid' => Str::uuid()->toString(),
+                'uuid' => $uuid,
                 'stage' => Workflow::FIRST,
                 // Вещь в ремонт ещё нужно получить от клиентки.
                 'inbound_state' => $data['service'] === 'repair' ? 'waiting' : null,
@@ -233,6 +240,7 @@ class OrderController
                 'order_id' => $id, 'from_stage' => null, 'to_stage' => Workflow::FIRST,
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
+            CrmSync::order($id, $uuid, Workflow::FIRST);
             if ($requestId) {
                 DB::table('order_requests')->where('id', $requestId)->update([
                     'status' => 'accepted', 'order_id' => $id,
@@ -338,6 +346,7 @@ class OrderController
                 'order_id' => $id, 'uuid' => $data['uuid'], 'amount' => $amount,
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
+            CrmSync::payment($id, $data['uuid']);
         });
         return redirect('/atelier');
     }

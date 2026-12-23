@@ -51,7 +51,11 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Наружу приложение ходит только в RetailCRM и только когда она настроена.
         Http::preventStrayRequests();
+        if (Crm::enabled()) {
+            Http::allowStrayRequests([config('atelier.crm.url').'/api/*']);
+        }
         // Попытки входа: 5 в минуту на почту с одного адреса и 30 в минуту на адрес.
         RateLimiter::for('atelier-login', fn (Request $request) => [
             Limit::perMinute(5)->by(Str::lower(trim((string) $request->input('email'))).'|'.$request->ip()),
@@ -74,6 +78,11 @@ class AppServiceProvider extends ServiceProvider
     {
         // Тест можно направить на MySQL только явной переменной ATELIER_TEST_MYSQL (CI).
         $mysql = $env === 'testing' ? getenv('ATELIER_TEST_MYSQL') : false;
+        // Тест передаёт заказы в имитацию RetailCRM на этой же машине (tests/crm.mjs), и никуда больше.
+        $crm = $env === 'testing' ? (string) getenv('ATELIER_TEST_CRM') : '';
+        if ($crm !== '' && !preg_match('~^http://127\.0\.0\.1:\d+$~D', $crm)) {
+            throw new \RuntimeException('ATELIER_TEST_CRM must point to 127.0.0.1.');
+        }
 
         return [
             'app.url' => 'http://127.0.0.1:8123',
@@ -90,6 +99,10 @@ class AppServiceProvider extends ServiceProvider
             'mail.mailers.log' => ['transport' => 'log', 'channel' => 'mail'],
             'logging.channels.mail' => ['driver' => 'single', 'path' => storage_path('logs/mail-'.$env.'.log')],
             'logging.default' => 'single',
+            'atelier.crm' => $crm === '' ? null : self::crm($crm, [
+                'CRM_KEY' => 'test-key', 'CRM_SITE' => 'atelier', 'CRM_CUSTOMER_SITES' => 'atelier,shop',
+                'CRM_PAYMENT_TYPE' => 'atelier-cash',
+            ]),
         ];
     }
 
@@ -99,6 +112,10 @@ class AppServiceProvider extends ServiceProvider
         $url = rtrim((string) env('APP_URL'), '/');
         if (!str_starts_with($url, 'https://')) {
             throw new \RuntimeException('APP_URL must use https on staging.');
+        }
+        $crm = rtrim((string) env('CRM_URL'), '/');
+        if ($crm !== '' && !str_starts_with($crm, 'https://')) {
+            throw new \RuntimeException('CRM_URL must use https.');
         }
 
         return [
@@ -117,6 +134,29 @@ class AppServiceProvider extends ServiceProvider
             'logging.default' => 'daily',
             'logging.channels.daily.days' => 30,
             'atelier.alert_to' => env('ATELIER_ALERT_TO'),
+            // Пустой CRM_URL выключает передачу; события копятся в crm_jobs.
+            'atelier.crm' => $crm === '' ? null : self::crm($crm, array_combine($keys = [
+                'CRM_KEY', 'CRM_SITE', 'CRM_CUSTOMER_SITES', 'CRM_ORDER_TYPE', 'CRM_STATUS_PREFIX',
+                'CRM_PAYMENT_TYPE', 'CRM_PAYMENT_STATUS',
+            ], array_map(fn ($key) => (string) env($key), $keys))),
+        ];
+    }
+
+    /** Подключение к RetailCRM: коды магазина, типа заказа, статусов и оплаты — из справочников CRM. */
+    private static function crm(string $url, array $env): array
+    {
+        $value = fn (string $key, ?string $default = null) => ($env[$key] ?? '') !== '' ? $env[$key]
+            : ($default ?? throw new \RuntimeException($key.' is required when CRM_URL is set.'));
+        $site = $value('CRM_SITE');
+
+        return [
+            'url' => $url, 'key' => $value('CRM_KEY'), 'site' => $site,
+            // Где искать клиентку: по умолчанию только магазин ателье.
+            'customer_sites' => array_map('trim', explode(',', $value('CRM_CUSTOMER_SITES', $site))),
+            'order_type' => $value('CRM_ORDER_TYPE', 'atelier'),
+            'status_prefix' => $value('CRM_STATUS_PREFIX', 'atelier-'),
+            'payment_type' => $value('CRM_PAYMENT_TYPE'),
+            'payment_status' => $value('CRM_PAYMENT_STATUS', 'paid'),
         ];
     }
 

@@ -36,6 +36,14 @@ const ordinal = ['Первая', 'Вторая', 'Третья', 'Четвёрт
 export const meetingTitle = (meeting: Meeting) => meeting.n
   ? (ordinal[meeting.n - 1] ?? meeting.n + '-я') + ' примерка' : 'Примерка'
 
+/** Состояние передачи заказа в RetailCRM, только администратору. */
+export type CrmState = {
+  state: 'sent' | 'waiting' | 'retry' | 'failed' | 'choice' | 'none'
+  url: string | null
+  error: string | null
+  candidates: { id: number; name: string; phones: string[]; email: string | null }[]
+}
+
 export type Attachment = { name: string; image: boolean; url: string }
 
 export type OrderRequest = {

@@ -1,5 +1,8 @@
 <?php
 
+use App\Crm;
+use App\CrmError;
+use App\CrmSync;
 use App\Employee;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
@@ -58,6 +61,68 @@ Artisan::command('atelier:staff-check', function () {
     }
     $this->info('Сотрудников '.Employee::count().", действующих администраторов $admins, демо-учёток нет");
 })->purpose('Проверить учётки сотрудников перед пилотом');
+
+// Cron раз в минуту. Без CRM_URL ничего не делает.
+Artisan::command('atelier:crm-sync {--limit=200 : событий за запуск}', function () {
+    if (!Crm::enabled()) {
+        return 0;
+    }
+    ['sent' => $sent, 'problems' => $problems] = CrmSync::run((int) $this->option('limit'));
+    if ($sent || $problems) {
+        $this->info("RetailCRM: передано $sent, с ошибкой или вопросом $problems");
+    }
+    return 0;
+})->purpose('Передать заказы, статусы и платежи в RetailCRM');
+
+// Настройка подключения: права ключа и справочники. Ничего не меняет в CRM.
+Artisan::command('atelier:crm-check', function () {
+    if (!Crm::enabled()) {
+        $this->info('RetailCRM не подключена: CRM_URL пуст');
+        return 0;
+    }
+    $config = config('atelier.crm');
+    $problems = [];
+    try {
+        $key = Crm::get('credentials');
+        $scopes = $key['scopes'] ?? [];
+        foreach (array_diff(Crm::SCOPES, $scopes) as $scope) {
+            $problems[] = "у ключа нет права $scope";
+        }
+        if ($extra = array_diff($scopes, Crm::SCOPES)) {
+            $this->warn('Лишние права ключа: '.implode(', ', $extra));
+        }
+        if (($key['siteAccess'] ?? null) === 'access_full') {
+            $this->warn('Ключ видит все магазины, лучше ограничить нужными');
+        }
+        $lists = [
+            'sites' => ['магазин', array_unique([$config['site'], ...$config['customer_sites']])],
+            'order-types' => ['тип заказа', [$config['order_type']], 'orderTypes'],
+            'statuses' => ['статус', Crm::statuses()],
+            'payment-types' => ['тип оплаты', [$config['payment_type']], 'paymentTypes'],
+            'payment-statuses' => ['статус оплаты', [$config['payment_status']], 'paymentStatuses'],
+        ];
+        foreach ($lists as $path => $list) {
+            $rows = collect(Crm::get('v5/reference/'.$path)[$list[2] ?? $path] ?? [])->keyBy('code');
+            foreach ($list[1] as $code) {
+                if (!$rows->has($code)) {
+                    $problems[] = "в CRM нет: $list[0] $code";
+                } elseif (($rows[$code]['active'] ?? true) === false) {
+                    $problems[] = "в CRM выключен: $list[0] $code";
+                }
+            }
+        }
+    } catch (CrmError $e) {
+        $problems[] = $e->getMessage();
+    }
+    foreach ($problems as $problem) {
+        $this->error($problem);
+    }
+    if ($problems) {
+        return 1;
+    }
+    $this->info("RetailCRM $config[url], магазин $config[site]: права и справочники в порядке");
+    return 0;
+})->purpose('Проверить ключ и справочники RetailCRM');
 
 // Проверка оповещения: та же цепочка report(), что у ошибок в запросах.
 Artisan::command('atelier:alert-test', function () {
