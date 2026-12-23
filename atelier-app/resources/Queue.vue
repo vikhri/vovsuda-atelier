@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import ClientEmail from './ClientEmail.vue'
+import Crm from './Crm.vue'
 import Handover from './Handover.vue'
 import Meetings from './Meetings.vue'
 import Files from './Files.vue'
@@ -9,7 +10,7 @@ import Payments from './Payments.vue'
 import Requests from './Requests.vue'
 import Shell from './Shell.vue'
 import Stage from './Stage.vue'
-import { changedAt, meetingTitle, when, type Attachment, type Meeting, type OrderRequest, type Receipt } from './format'
+import { changedAt, meetingTitle, when, type Attachment, type CrmState, type Meeting, type OrderRequest, type Receipt } from './format'
 
 type Order = {
   id: number
@@ -34,6 +35,7 @@ type Order = {
   deposit?: number
   balance?: number
   payments?: { uuid: string; amount: number; created_at: string }[]
+  crm?: CrmState
   email?: string | null
   email_history?: { from: string | null; to: string | null; author: string; created_at: string }[]
 }
@@ -149,6 +151,8 @@ function save() {
           <time :datetime="order.due">Выдача {{ date.format(new Date(order.due + 'T00:00:00')) }}</time>
           <strong>{{ order.garment }}</strong>
           <span v-if="next(order)" class="next" :class="{ alert: order.attention }">{{ next(order) }}</span>
+          <span v-if="order.crm && ['failed', 'choice'].includes(order.crm.state)" class="next alert">
+            {{ order.crm.state === 'choice' ? 'RetailCRM: выбрать клиентку' : 'Не передан в RetailCRM' }}</span>
           <span>{{ order.customer }}</span>
         </summary>
         <p class="service">{{ services[order.service] ?? order.service }}</p>
@@ -178,6 +182,7 @@ function save() {
           :history="order.email_history" />
         <Payments v-if="admin && order.payments" :id="order.id" :price="order.price!"
           :deposit="order.deposit!" :balance="order.balance!" :payments="order.payments" />
+        <Crm v-if="order.crm" :id="order.id" :crm="order.crm" />
       </details>
     </template>
   </Shell>

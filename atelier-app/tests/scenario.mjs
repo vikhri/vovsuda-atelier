@@ -1,11 +1,14 @@
 import { chromium } from 'playwright'
-import { spawn, execFileSync } from 'node:child_process'
+import { execFile, spawn, execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import assert from 'node:assert/strict'
+import { startCrm } from './crm.mjs'
 
-const env = { ...process.env, APP_ENV: 'testing', DB_CONNECTION: 'mysql',
+const crm = await startCrm()
+const env = { ...process.env, APP_ENV: 'testing', ATELIER_TEST_CRM: crm.url, DB_CONNECTION: 'mysql',
   DB_URL: 'mysql://invalid.invalid/ignored', DB_DATABASE: 'ignored' }
 const demo = readFileSync('database/demo.sqlite')
 execFileSync('php', ['setup.php'], { env, stdio: 'inherit' })
@@ -701,6 +704,148 @@ try {
   assert.equal(mails(nobody).length, 0)
   await guess.context().close()
 
+  {
+    // RetailCRM (имитация): заказ, стадии и платежи уходят отдельно, повтор не создаёт дубль.
+    // artisan запускается асинхронно: имитация CRM отвечает из этого же процесса.
+    const artisan = async (...args) => {
+      try {
+        return [0, (await promisify(execFile)('php', ['artisan', ...args], { env })).stdout]
+      } catch (e) {
+        return [e.code, e.stdout]
+      }
+    }
+    const sync = () => artisan('atelier:crm-sync', '--limit=5000')
+    assert.equal((await artisan('atelier:crm-check'))[0], 0)
+    delete crm.statuses['atelier-fixes']
+    crm.scopes.pop()
+    const [checkCode, checkText] = await artisan('atelier:crm-check')
+    assert.equal(checkCode, 1)
+    assert.match(checkText, /нет права reference_read[^]*статус atelier-fixes/)
+    crm.scopes.push('reference_read')
+    crm.statuses['atelier-fixes'] = { code: 'atelier-fixes', active: true }
+    await sync() // Заказы предыдущих шагов и прогонов.
+
+    const digits = String(Date.now()).slice(-7)
+    const crmPhone = n => '+7 (90' + n + ') ' + digits.slice(0, 3) + '-' + digits.slice(3)
+    const crmOrder = async (name, fields) => {
+      const title = name + ' ' + tag
+      assert.equal(await post(admin, '/orders', { customer: 'Тест Примерова', garment: title, service: 'repair',
+        due: '2031-07-01', price: '13000,51', deposit: '0', email: null, ...fields }), 302)
+      return (await queue(admin)).find(o => o.garment === title)
+    }
+    const inCrm = order => crm.orders.filter(o => o.items[0].productName.endsWith(': ' + order.garment))
+    const paid = order => crm.payments.filter(p => p.order === inCrm(order)[0].id).map(p => p.amount)
+    const pay = (order, amount) => post(admin, '/orders/' + order.id + '/payments', { uuid: randomUUID(), amount })
+    const move = (order, from, to) => post(admin, '/orders/' + order.id + '/stage', { from, to })
+    const crmState = async order => (await byId(admin, order.id)).crm
+
+    // Одна клиентка магазина с тем же телефоном в другой записи; похожие номер и почта не подходят.
+    const known = crm.addCustomer({ firstName: 'Тест', phones: [{ number: '8' + crmPhone(1).replace(/\D/g, '').slice(1) }] })
+    crm.addCustomer({ firstName: 'Похожая', email: 'x-crm-' + tag + '@example.test', phones: [{ number: '+3' + crmPhone(1).replace(/\D/g, '') }] })
+    const sentOrder = await crmOrder('Передача', { phone: crmPhone(1), email: 'crm-' + tag + '@example.test' })
+    assert.deepEqual([sentOrder.crm.state, sentOrder.crm.url], ['waiting', null])
+    assert.equal(await pay(sentOrder, '3000.51'), 302)
+    assert.equal(await move(sentOrder, 'sewing', 'finishing'), 302)
+    assert.equal(await move(sentOrder, 'finishing', 'ready'), 302)
+    assert.equal(await post(admin, '/orders/' + sentOrder.id + '/handover', { mark: 'issue' }), 302)
+    const handed = await byId(admin, sentOrder.id)
+    assert.equal(await post(admin, '/orders/' + sentOrder.id + '/handover/undo',
+      { field: 'handover_state', change: handed.handover.undo.handover_state.id }), 302)
+    await sync()
+    const [remote, ...copies] = inCrm(sentOrder)
+    assert.equal(copies.length, 0)
+    assert.match(remote.externalId, /^atelier-[0-9a-f-]{36}$/)
+    assert.deepEqual([remote.site, remote.orderType, remote.number, remote.customer.id, remote.items[0].initialPrice, remote.firstName, remote.lastName],
+      ['atelier', 'atelier', 'AT-' + sentOrder.id, known.id, 13000.51, 'Тест', 'Примерова'])
+    assert.deepEqual(remote.statuses, ['sewing', 'finishing', 'ready', 'issued', 'ready'].map(x => 'atelier-' + x))
+    assert.deepEqual(paid(sentOrder), [3000.51])
+    assert.deepEqual(await crmState(sentOrder), { state: 'sent', url: crm.url + '/orders/' + remote.id + '/edit', error: null, candidates: [] })
+    const requests = crm.log.length
+    await sync()
+    assert.equal(crm.log.length, requests)
+
+    // Ответ потерян после создания клиентки, заказа и платежа: повтор находит записи и не создаёт дублей.
+    const lost = await crmOrder('Обрыв', { phone: crmPhone(2) })
+    assert.equal(await pay(lost, '100'), 302)
+    for (const path of [/customers\/create$/, /orders\/create$/, /payments\/create$/]) {
+      crm.fault = { path, mode: 'lost' }
+      await sync()
+      crm.fault = null
+      assert.deepEqual([(await crmState(lost)).state, (await crmState(lost)).error], ['retry', 'Нет связи с RetailCRM'])
+      const quiet = crm.log.length
+      await sync() // Срок следующей попытки ещё не наступил.
+      assert.equal(crm.log.length, quiet)
+      assert.equal(await post(admin, '/orders/' + lost.id + '/crm/retry', {}), 302)
+    }
+    await sync()
+    assert.equal(inCrm(lost).length, 1)
+    assert.deepEqual(paid(lost), [100])
+    assert.equal(crm.customers.filter(c => c.phones.some(p => p.number === crmPhone(2))).length, 1)
+    assert.equal((await crmState(lost)).state, 'sent')
+
+    // Статуса нет в справочнике CRM: ошибка видна, следующие стадии ждут, платёж уходит. После «Повторить» порядок сохранён.
+    delete crm.statuses['atelier-fixes']
+    assert.equal(await move(lost, 'sewing', 'fixes'), 302)
+    assert.equal(await move(lost, 'fixes', 'ready'), 302)
+    assert.equal(await pay(lost, '200'), 302)
+    await sync()
+    assert.equal((await crmState(lost)).state, 'failed')
+    assert.match((await crmState(lost)).error, /400.*status: Status does not exist/)
+    assert.deepEqual(inCrm(lost)[0].statuses, ['atelier-sewing'])
+    assert.deepEqual(paid(lost), [100, 200])
+    crm.statuses['atelier-fixes'] = { code: 'atelier-fixes', active: true }
+    await admin.goto(base + '/')
+    await admin.getByText(lost.garment, { exact: true }).click()
+    await admin.locator('details[open] .crm').getByRole('button', { name: 'Повторить' }).click()
+    await until(async () => (await crmState(lost)).state === 'retry')
+    await sync()
+    assert.deepEqual(inCrm(lost)[0].statuses, ['sewing', 'fixes', 'ready'].map(x => 'atelier-' + x))
+    assert.equal((await crmState(lost)).state, 'sent')
+
+    // Телефон у одной клиентки, почта у другой: решает администратор. Следующий заказ с теми же контактами уже не спрашивает.
+    const contacts = { phone: crmPhone(3), email: 'two-' + tag + '@example.test' }
+    crm.addCustomer({ firstName: 'Телефонова', phones: [{ number: contacts.phone }] })
+    const right = crm.addCustomer({ firstName: 'Почтова', email: contacts.email })
+    const doubtful = await crmOrder('Выбор', contacts)
+    await sync()
+    assert.equal((await crmState(doubtful)).candidates.length, 2)
+    assert.equal(inCrm(doubtful).length, 0)
+    assert.equal(await post(admin, '/orders/' + doubtful.id + '/crm/customer', { customer: known.id }), 422)
+    await admin.goto(base + '/')
+    await admin.getByText(doubtful.garment, { exact: true }).click()
+    await admin.locator('details[open] .crm').getByRole('button', { name: 'Почтова' }).click()
+    await until(async () => (await crmState(doubtful)).state === 'waiting')
+    assert.equal(await post(admin, '/orders/' + doubtful.id + '/crm/customer', { customer: right.id }), 422)
+    const again = await crmOrder('Второй', contacts)
+    await sync()
+    assert.deepEqual([doubtful, again].map(o => inCrm(o)[0].customer.id), [right.id, right.id])
+    // «Завести новую» при неоднозначном совпадении.
+    const twins = { phone: crmPhone(4) }
+    for (const firstName of ['Первая', 'Вторая']) crm.addCustomer({ firstName, phones: [{ number: twins.phone }] })
+    const fresher = await crmOrder('Новая клиентка', twins)
+    await sync()
+    assert.equal(await post(admin, '/orders/' + fresher.id + '/crm/customer', { customer: null }), 302)
+    await sync()
+    assert.equal(inCrm(fresher)[0].customer.id, crm.customers.at(-1).id)
+    assert.equal(crm.customers.at(-1).site, 'atelier')
+
+    // CRM недоступна: работа ателье не останавливается, запуск прекращается на первой ошибке.
+    crm.fault = { path: /./, mode: 'down' }
+    const offline = await crmOrder('Без связи', { phone: crmPhone(5) })
+    assert.equal(await move(offline, 'sewing', 'ready'), 302)
+    const attempts = crm.log.length
+    await sync()
+    assert.equal(crm.log.length, attempts + 1)
+    crm.fault = null
+    assert.deepEqual([(await crmState(offline)).state, (await byId(admin, offline.id)).stage], ['retry', 'ready'])
+
+    // Мастеру и клиентке передача не видна.
+    assert((await queue(master)).every(o => !('crm' in o)))
+    for (const action of ['retry', 'customer']) {
+      assert.equal(await post(master, '/orders/' + offline.id + '/crm/' + action, { customer: null }), 403)
+    }
+  }
+
   // Выход: прежняя cookie не действует, использованный код повторно не впускает.
   const clientCookies = await client.context().cookies()
   await client.getByRole('button', { name: 'Выйти' }).click()
@@ -727,8 +872,9 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, demo DB unchanged')
+  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()
+  crm.close()
 }

@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\CrmSync;
 use App\Employee;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +42,11 @@ class DatabaseSeeder extends Seeder
         foreach (['anna@example.test', 'irina@example.test'] as $index => $email) {
             DB::table('orders')->where('uuid', '00000000-0000-4000-8000-00000000000'.$index)->whereNull('email')
                 ->update(['email' => $email]);
+        }
+
+        // Демо-заказы попадают в очередь RetailCRM, как и созданные через форму.
+        foreach (DB::table('orders')->where('uuid', 'like', '00000000-0000-4000-8000-%')->get() as $order) {
+            CrmSync::order($order->id, $order->uuid, $order->handover_state ?? $order->stage);
         }
 
         // Заявка с формы без вложений: видна администратору над очередью.

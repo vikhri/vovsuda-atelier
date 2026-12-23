@@ -246,6 +246,8 @@ check)
     expect "cookie XSRF-TOKEN или Path=/" 0 "$(grep -ciE 'XSRF-TOKEN|path=/;' <<< "$cookies" || true)"
     # Учётки пилота: нет демо-почты и демо-паролей, есть действующий администратор.
     expect "сотрудники (atelier:staff-check)" 0 "$("$php" "$root/current/artisan" atelier:staff-check >&2 && echo 0 || echo 1)"
+    # Ключ и справочники RetailCRM; без CRM_URL проверка проходит сразу.
+    expect "RetailCRM (atelier:crm-check)" 0 "$("$php" "$root/current/artisan" atelier:crm-check >&2 && echo 0 || echo 1)"
     echo "== магазин (сверить до и после)"
     for p in / /catalog/ /basket/ /auth/ /personal/; do
         printf '%-30s %s %s %s\n' "https://vovsuda.com$p" "$(code "https://vovsuda.com$p")" \
