@@ -890,7 +890,7 @@ try {
     const order = await place('status')
     await notify()
     assert.deepEqual(subjects(order.email), ['Заказ № ' + order.id + ' оформлен'])
-    assert(qp(mails(order.email)[0]).includes('пн–пт с 10:00 до 19:00, по предварительной записи'))
+    assert(qp(mails(order.email)[0]).includes('пн–пт с 10:00 до 19:00, по предварительной записи. Записаться: +7 916 793-52-08.'))
     assert(qp(mails(order.email)[0]).includes('http://127.0.0.1:8123/atelier/kabinet'))
     // Готовность отметили и сразу вернули: письма нет. Внутренние стадии клиентке не сообщаются.
     assert.equal(await stage(order, 'sewing', 'ready'), 302)

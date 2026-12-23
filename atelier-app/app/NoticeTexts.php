@@ -9,6 +9,7 @@ final class NoticeTexts
 {
     public const ADDRESS = 'Семёновский переулок, 19, 3-й этаж, м. Семёновская';
     public const HOURS = 'пн–пт с 10:00 до 19:00, по предварительной записи';
+    public const PHONE = '+7 916 793-52-08';
 
     /** @return array{0:string,1:list<string>} тема и абзацы */
     public static function request(int $id): array
@@ -24,7 +25,7 @@ final class NoticeTexts
     {
         return ["Заказ № $order->id оформлен", array_values(array_filter([
             "Мы оформили заказ № $order->id: $order->garment. Планируемая дата выдачи — ".self::date($order->due).'.',
-            $order->inbound_state === 'waiting' ? 'Ждём вашу вещь в ателье: '.self::ADDRESS.', '.self::HOURS.'.' : null,
+            $order->inbound_state === 'waiting' ? 'Ждём вашу вещь в ателье: '.self::ADDRESS.', '.self::HOURS.'. Записаться: '.self::PHONE.'.' : null,
             "Стоимость, оплаты и примерки видны в кабинете:\n".self::cabinet(),
             'Для входа укажите эту почту, код придёт письмом.',
         ]))];
@@ -72,7 +73,7 @@ final class NoticeTexts
             "Ваш заказ № $order->id ($order->garment) готов.",
             $order->handover_method === 'delivery'
                 ? 'Передадим его в доставку и сразу напишем вам.'
-                : 'Его можно забрать в ателье: '.self::ADDRESS.', '.self::HOURS.'.',
+                : 'Его можно забрать в ателье: '.self::ADDRESS.', '.self::HOURS.'. Записаться: '.self::PHONE.'.',
             "Остаток к оплате виден в кабинете:\n".self::cabinet(),
         ]];
     }
