@@ -57,5 +57,6 @@ final class Orders
             'reverts_id' => $reverts, 'created_by' => $by, 'created_at' => now(),
         ]);
         CrmSync::status($order->id, 'stage:'.$change, $to);
+        Notices::status($order->id);
     }
 }

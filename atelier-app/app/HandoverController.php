@@ -40,6 +40,7 @@ class HandoverController
             if ($field === 'handover_state') {
                 CrmSync::status($id, 'handover:'.$change, $to);
             }
+            Notices::status($id);
         });
         return redirect('/atelier');
     }
@@ -70,6 +71,7 @@ class HandoverController
                 // Отметок не осталось — в CRM возвращается стадия.
                 CrmSync::status($id, 'handover:'.$revert, $top->from_value ?? $order->stage);
             }
+            Notices::status($id);
         });
         return redirect('/atelier');
     }

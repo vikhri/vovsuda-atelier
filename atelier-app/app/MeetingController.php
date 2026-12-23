@@ -56,6 +56,7 @@ class MeetingController
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
             self::record($meeting, null, 'proposed', $at, null, $request->user()->id);
+            Notices::meeting($id, $meeting);
         });
         return redirect('/atelier');
     }
@@ -99,6 +100,10 @@ class MeetingController
             $starts = $at ?? $row->starts_at;
             DB::table('order_meetings')->where('id', $meeting)->update(['status' => $to, 'starts_at' => $starts]);
             self::record($meeting, $row->status, $to, $starts, $note, $by);
+            Notices::meeting($id, $meeting);
+            if ($to === 'reschedule' && $by === null) {
+                Notices::reschedule($id, $meeting);
+            }
         });
     }
 

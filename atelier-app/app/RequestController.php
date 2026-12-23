@@ -62,6 +62,7 @@ class RequestController
             'heard_from' => ['nullable', 'string', Rule::in(array_keys(self::HEARD))],
             'consent_pd' => 'accepted',
             'consent_marketing' => 'boolean',
+            'no_telegram' => 'boolean',
             'files' => 'nullable|array|max:'.self::MAX_FILES,
             // Тип проверяется и по расширению, и по содержимому файла.
             'files.*' => ['file', 'max:'.self::MAX_KB, 'mimes:jpg,jpeg,png,webp,pdf',
@@ -92,6 +93,7 @@ class RequestController
                     'reference_url' => $data['reference_url'] ?? null, 'heard_from' => $data['heard_from'] ?? null,
                     'consent_pd_at' => now(), 'consent_pd_version' => self::PD_VERSION,
                     'consent_marketing_at' => ($data['consent_marketing'] ?? false) ? now() : null,
+                    'no_telegram' => $data['no_telegram'] ?? false,
                     'status' => 'new', 'created_at' => now(),
                 ] + array_map(fn ($key) => $data[$key] ?? null, array_combine(self::UTM, self::UTM)));
                 foreach ($request->file('files', []) as $file) {
@@ -104,6 +106,7 @@ class RequestController
                         'created_at' => now(),
                     ]);
                 }
+                Notices::request($id);
                 return $id;
             });
         } catch (\Throwable $e) {

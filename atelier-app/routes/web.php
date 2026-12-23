@@ -5,6 +5,7 @@ use App\ClientSession;
 use App\CrmController;
 use App\HandoverController;
 use App\MeetingController;
+use App\NoticeController;
 use App\OrderController;
 use App\RequestController;
 use App\StaffController;
@@ -62,6 +63,7 @@ Route::prefix('atelier')->group(function () {
         Route::post('orders/{id}/payments', [OrderController::class, 'payment'])->whereNumber('id');
         Route::post('orders/{id}/crm/retry', [CrmController::class, 'retry'])->whereNumber('id');
         Route::post('orders/{id}/crm/customer', [CrmController::class, 'customer'])->whereNumber('id');
+        Route::post('notices/{id}/retry', [NoticeController::class, 'retry'])->whereNumber('id');
         Route::post('orders/{id}/stage', [OrderController::class, 'stage'])->whereNumber('id');
         Route::post('orders/{id}/stage/undo', [OrderController::class, 'undo'])->whereNumber('id');
         Route::post('orders/{id}/meetings', [MeetingController::class, 'store'])->whereNumber('id');

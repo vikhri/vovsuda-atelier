@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import Files from './Files.vue'
+import Notices from './Notices.vue'
 import { changedAt, type OrderRequest } from './format'
 const props = defineProps<{
   requests: OrderRequest[]
@@ -45,8 +46,10 @@ const source = (r: OrderRequest) => [r.heard_from ? props.heard[r.heard_from] : 
         <p class="history">
           Источник: {{ source(request) || 'не указан' }}<br>
           Согласие на обработку ПДн {{ changedAt(request.consent_pd_at) }} ({{ request.consent_pd_version }}) ·
-          рассылка: {{ request.consent_marketing_at ? 'да, ' + changedAt(request.consent_marketing_at) : 'нет' }}
+          рассылка: {{ request.consent_marketing_at ? 'да, ' + changedAt(request.consent_marketing_at) : 'нет' }}<br>
+          Telegram: {{ request.no_telegram ? 'нет или неудобно' : 'можно писать' }}
         </p>
+        <Notices :notices="request.notices" />
         <div class="moves">
           <template v-if="request.status === 'new'">
             <button type="button" @click="emit('accept', request)">Создать заказ</button>

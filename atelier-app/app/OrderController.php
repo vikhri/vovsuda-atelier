@@ -32,7 +32,7 @@ class OrderController
 
         if ($admin) {
             // Почта — ключ кабинета клиентки, мастеру не передаётся.
-            $query->addSelect('price', 'deposit', 'shipment', 'email');
+            $query->addSelect('price', 'deposit', 'shipment', 'email', 'no_telegram');
         }
         $orders = $query->get();
         $history = DB::table('order_stage_changes')
@@ -125,7 +125,10 @@ class OrderController
                 ->join('employees', 'employees.id', '=', 'order_email_changes.created_by')
                 ->select('order_id', 'from_value', 'to_value', 'employees.email as author', 'order_email_changes.created_at')
                 ->orderBy('order_email_changes.id')->get()->groupBy('order_id');
+            $notices = Notices::journal('order_id');
             foreach ($orders as $order) {
+                $order->no_telegram = (bool) $order->no_telegram;
+                $order->notices = $notices->get($order->id, collect());
                 $order->email_history = $emails->get($order->id, collect())->map(fn ($change) => [
                     'from' => $change->from_value, 'to' => $change->to_value,
                     'author' => $change->author, 'created_at' => $change->created_at,
@@ -180,6 +183,7 @@ class OrderController
             ->concat(DB::table('order_requests')->where('status', 'closed')->orderByDesc('handled_at')->limit(20)->get());
         $files = DB::table('order_request_files')->whereIn('request_id', $rows->pluck('id'))
             ->orderBy('id')->get(['id', 'request_id', 'name', 'mime'])->groupBy('request_id');
+        $notices = Notices::journal('request_id');
 
         return $rows->map(fn ($row) => [
             'id' => $row->id, 'status' => $row->status, 'created_at' => $row->created_at,
@@ -190,6 +194,8 @@ class OrderController
                 'campaign' => $row->utm_campaign, 'content' => $row->utm_content, 'term' => $row->utm_term]),
             'consent_pd_at' => $row->consent_pd_at, 'consent_pd_version' => $row->consent_pd_version,
             'consent_marketing_at' => $row->consent_marketing_at,
+            'no_telegram' => (bool) $row->no_telegram,
+            'notices' => $notices->get($row->id, collect()),
             'files' => self::files($files->get($row->id, collect())),
         ])->values()->all();
     }
@@ -207,6 +213,7 @@ class OrderController
             'due' => 'required|date_format:Y-m-d',
             'price' => self::MONEY,
             'deposit' => self::MONEY,
+            'no_telegram' => 'boolean',
             'request_id' => 'nullable|integer|min:1',
         ]);
         $requestId = $data['request_id'] ?? null;
@@ -241,6 +248,7 @@ class OrderController
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
             CrmSync::order($id, $uuid, Workflow::FIRST);
+            Notices::order($id);
             if ($requestId) {
                 DB::table('order_requests')->where('id', $requestId)->update([
                     'status' => 'accepted', 'order_id' => $id,

@@ -4,6 +4,8 @@ use App\Crm;
 use App\CrmError;
 use App\CrmSync;
 use App\Employee;
+use App\Notices;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
@@ -73,6 +75,22 @@ Artisan::command('atelier:crm-sync {--limit=200 : событий за запус
     }
     return 0;
 })->purpose('Передать заказы, статусы и платежи в RetailCRM');
+
+// Cron раз в минуту. --at переводит часы и работает только в локальной сборке и тесте.
+Artisan::command('atelier:notify {--limit=100 : писем за запуск} {--at= : который сейчас час, UTC}', function () {
+    if ($at = $this->option('at')) {
+        if (!app()->environment('local', 'testing')) {
+            $this->error('--at только для локальной проверки');
+            return 1;
+        }
+        Carbon::setTestNow(Carbon::parse($at, 'UTC'));
+    }
+    ['sent' => $sent, 'problems' => $problems] = Notices::run((int) $this->option('limit'));
+    if ($sent || $problems) {
+        $this->info("Уведомления: отправлено $sent, с ошибкой $problems");
+    }
+    return 0;
+})->purpose('Отправить служебные уведомления');
 
 // Настройка подключения: права ключа и справочники. Ничего не меняет в CRM.
 Artisan::command('atelier:crm-check', function () {
