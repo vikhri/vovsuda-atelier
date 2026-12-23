@@ -28,6 +28,7 @@ class DatabaseSeeder extends Seeder
                 'uuid' => '00000000-0000-4000-8000-00000000000'.$index,
                 'customer' => ['Анна Примерова', 'Ирина Тестова'][$index],
                 'phone' => '+7000000000'.$index,
+                'email' => ['anna@example.test', 'irina@example.test'][$index],
                 'garment' => $garment,
                 'service' => ['pattern', 'custom'][$index],
                 'due' => today()->addDays(4 + $index)->toDateString(),
@@ -35,6 +36,11 @@ class DatabaseSeeder extends Seeder
                 'price' => 2500000, 'deposit' => $index * 750000,
                 'created_by' => $staff['admin']->id, 'created_at' => now(),
             ]);
+        }
+        // Почта для кабинета клиентки у демо-заказов, созданных до неё.
+        foreach (['anna@example.test', 'irina@example.test'] as $index => $email) {
+            DB::table('orders')->where('uuid', '00000000-0000-4000-8000-00000000000'.$index)->whereNull('email')
+                ->update(['email' => $email]);
         }
 
         // Заявка с формы без вложений: видна администратору над очередью.

@@ -70,8 +70,9 @@ function send() {
         <input v-model="form.phone" type="tel" autocomplete="tel" inputmode="tel" required>
         <span v-if="form.errors.phone" role="alert">Проверьте номер телефона</span>
       </label>
-      <label>Почта, если удобнее писать
-        <input v-model="form.email" type="email" autocomplete="email">
+      <label>Почта
+        <input v-model="form.email" type="email" autocomplete="email" required>
+        <span class="hint">По ней вы войдёте в кабинет и увидите заказ и примерки</span>
         <span v-if="form.errors.email" role="alert">Проверьте почту</span>
       </label>
       <label>Когда нужно изделие

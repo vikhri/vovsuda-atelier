@@ -228,7 +228,7 @@ check)
     echo "== стенд $base"
     expect "/atelier/login без Basic Auth" 401 "$(code "$base/atelier/login")"
     expect "http://…/atelier/login" 301 "$(code "${base/https:/http:}/atelier/login")"
-    for spec in /atelier:301 /atelier/:302 /atelier/login:200 /atelier/zayavka:200 /atelier/up:200 /atelier/nope:404 \
+    for spec in /atelier:301 /atelier/:302 /atelier/login:200 /atelier/zayavka:200 /atelier/kabinet:302 /atelier/kabinet/vhod:200 /atelier/up:200 /atelier/nope:404 \
         /atelier/build/manifest.json:404 /atelier/index.php:404 /atelier/../composer.json:403 /catalog/:404 /:403; do
         expect "${spec%:*}" "${spec##*:}" "$(code "${auth[@]}" "$base${spec%:*}")"
     done

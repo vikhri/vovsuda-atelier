@@ -85,7 +85,10 @@ class AppServiceProvider extends ServiceProvider
                 'busy_timeout' => 5000,
             ]],
             'session.secure' => false,
-            'mail.default' => 'array',
+            // Письма (коды входа клиентки) не отправляются, а пишутся в storage/logs/mail-<env>.log.
+            'mail.default' => 'log',
+            'mail.mailers.log' => ['transport' => 'log', 'channel' => 'mail'],
+            'logging.channels.mail' => ['driver' => 'single', 'path' => storage_path('logs/mail-'.$env.'.log')],
             'logging.default' => 'single',
         ];
     }

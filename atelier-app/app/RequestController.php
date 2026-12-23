@@ -53,7 +53,8 @@ class RequestController
             'service' => ['required', 'string', Rule::in(array_keys(Workflow::SERVICES))],
             'customer' => 'required|string|max:120',
             'phone' => ['required', 'string', 'regex:/^\+?[\d ()-]{7,24}$/D', 'regex:/^(?:\D*\d){7,15}\D*$/D'],
-            'email' => 'nullable|email|max:255',
+            // Почта обязательна: по ней клиентка входит в кабинет заказа.
+            'email' => 'required|email|max:255',
             'garment' => 'required|string|max:150',
             'desired_date' => 'nullable|date_format:Y-m-d|after_or_equal:today',
             'wishes' => 'nullable|string|max:2000',
@@ -86,7 +87,7 @@ class RequestController
             $id = DB::transaction(function () use ($request, $data, &$stored) {
                 $id = DB::table('order_requests')->insertGetId([
                     'uuid' => $data['uuid'], 'customer' => $data['customer'], 'phone' => $data['phone'],
-                    'email' => $data['email'] ?? null, 'service' => $data['service'], 'garment' => $data['garment'],
+                    'email' => ClientCodes::normalize($data['email']), 'service' => $data['service'], 'garment' => $data['garment'],
                     'desired_date' => $data['desired_date'] ?? null, 'wishes' => $data['wishes'] ?? null,
                     'reference_url' => $data['reference_url'] ?? null, 'heard_from' => $data['heard_from'] ?? null,
                     'consent_pd_at' => now(), 'consent_pd_version' => self::PD_VERSION,

@@ -1,0 +1,184 @@
+<?php
+
+namespace App;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\Rule;
+use Inertia\Inertia;
+use Inertia\Response;
+
+/**
+ * Кабинет клиентки: вход по коду из письма, свои заказы, оплаты и встречи.
+ * Клиентка видит только заказы со своей почтой. Внутренние заметки, история стадий, авторы
+ * и итоги примерок ей не передаются.
+ */
+class ClientController
+{
+    /** Почта вошедшей клиентки в сессии. */
+    public const SESSION = 'client_email';
+    private const PENDING = 'client_pending';
+    private const PENDING_AT = 'client_pending_at';
+    /** Запросов кода в час: на одну почту и с одного адреса. */
+    private const PER_EMAIL = 5;
+    private const PER_IP = 20;
+    /** Попыток ввода кода в 10 минут с одного адреса, сверх пяти попыток на каждый код. */
+    private const VERIFY_PER_IP = 30;
+
+    /** Публичный статус заказа: несколько внутренних стадий показываются одним статусом. */
+    public const PUBLIC = [
+        'waiting' => 'Ждём вещь в ателье',
+        'work' => 'В работе',
+        'ready' => 'Готово к выдаче',
+        'issued' => 'Выдано',
+        'sent' => 'Передано в доставку',
+        'delivered' => 'Доставлено',
+    ];
+
+    /** Действия клиентки со встречей. */
+    private const ACTIONS = ['confirm', 'request'];
+
+    public function login(Request $request)
+    {
+        if ($request->session()->has(self::SESSION)) {
+            return redirect('/atelier/kabinet');
+        }
+        $at = $request->session()->get(self::PENDING_AT);
+
+        return Inertia::render('ClientLogin', [
+            'pending' => $request->session()->get(self::PENDING),
+            'wait' => $at ? max(0, ClientCodes::RESEND_SECONDS - (time() - $at)) : 0,
+            'minutes' => ClientCodes::MINUTES,
+            'stand' => app()->environment('staging'),
+        ]);
+    }
+
+    /**
+     * Запрос кода. Ответ одинаковый для любой почты: письмо уходит, только если почта есть в заказе.
+     * Письмо отправляется после ответа, чтобы время ответа не выдавало, есть ли заказ.
+     */
+    public function code(Request $request)
+    {
+        $email = ClientCodes::normalize((string) $request->validate(['email' => 'required|email|max:255'])['email']);
+        $keys = ['atelier-client-code:'.$email => self::PER_EMAIL, 'atelier-client-code-ip:'.$request->ip() => self::PER_IP];
+        foreach ($keys as $key => $max) {
+            if (RateLimiter::tooManyAttempts($key, $max)) {
+                return back()->withErrors(['email' => 'Слишком много запросов кода. Попробуйте через час']);
+            }
+        }
+        foreach (array_keys($keys) as $key) {
+            RateLimiter::hit($key, 3600);
+        }
+
+        $request->session()->put([self::PENDING => $email, self::PENDING_AT => time()]);
+        if (ClientCodes::known($email) && ($code = ClientCodes::issue($email))) {
+            dispatch(fn () => ClientCodes::send($email, $code))->afterResponse();
+        }
+        return redirect('/atelier/kabinet/vhod');
+    }
+
+    public function verify(Request $request)
+    {
+        $code = (string) $request->validate(['code' => 'required|string|max:20'])['code'];
+        $email = $request->session()->get(self::PENDING);
+        if (!$email) {
+            return redirect('/atelier/kabinet/vhod');
+        }
+        $key = 'atelier-client-verify:'.$request->ip();
+        if (RateLimiter::tooManyAttempts($key, self::VERIFY_PER_IP)) {
+            return back()->withErrors(['code' => 'Слишком много попыток. Попробуйте через 10 минут']);
+        }
+        RateLimiter::hit($key, 600);
+        if (!ClientCodes::verify($email, preg_replace('/\D+/', '', $code))) {
+            return back()->withErrors(['code' => 'Неверный или устаревший код. Проверьте письмо или запросите новый код']);
+        }
+
+        // Новая сессия после входа: прежний идентификатор не переживает вход.
+        $request->session()->forget([self::PENDING, self::PENDING_AT]);
+        $request->session()->regenerate();
+        $request->session()->regenerateToken();
+        $request->session()->put(self::SESSION, $email);
+        return redirect('/atelier/kabinet');
+    }
+
+    /** Выход клиентки. Сессию сотрудника в том же браузере не трогает. */
+    public function logout(Request $request)
+    {
+        $request->session()->forget([self::SESSION, self::PENDING, self::PENDING_AT]);
+        $request->session()->regenerate(true);
+        $request->session()->regenerateToken();
+        Inertia::clearHistory();
+        return redirect('/atelier/kabinet/vhod');
+    }
+
+    /** Публичный статус: выдача, затем готовность, ожидание вещи в ремонт, иначе «В работе». */
+    public static function status(object $order): string
+    {
+        return match (true) {
+            $order->handover_state !== null => $order->handover_state,
+            $order->stage === 'ready' => 'ready',
+            $order->inbound_state === 'waiting' => 'waiting',
+            default => 'work',
+        };
+    }
+
+    public function index(Request $request): Response
+    {
+        $email = $request->session()->get(self::SESSION);
+        $orders = DB::table('orders')->where('email', $email)->orderByDesc('id')
+            ->get(['id', 'garment', 'service', 'stage', 'due', 'price', 'deposit',
+                'handover_method', 'handover_state', 'inbound_state', 'created_at']);
+        $ids = $orders->pluck('id');
+        $payments = DB::table('payments')->whereIn('order_id', $ids)->orderBy('created_at')
+            ->get(['order_id', 'amount', 'created_at'])->groupBy('order_id');
+        $meetings = DB::table('order_meetings')->whereIn('order_id', $ids)->orderBy('id')
+            ->get(['id', 'order_id', 'status', 'starts_at'])->groupBy('order_id');
+        // Своё пожелание при переносе клиентка видит, пока перенос не обработан.
+        $wishes = DB::table('order_meeting_changes')->whereIn('meeting_id', $meetings->flatten()->pluck('id'))
+            ->where('to_status', 'reschedule')->orderBy('id')->get(['meeting_id', 'note'])->keyBy('meeting_id');
+
+        return Inertia::render('Cabinet', [
+            'email' => $email,
+            'orders' => $orders->map(function ($order) use ($payments, $meetings, $wishes) {
+                $frozen = Handover::frozen($order);
+                $paid = $payments->get($order->id, collect());
+                $number = 0;
+                return [
+                    'id' => $order->id, 'garment' => $order->garment, 'service' => $order->service,
+                    'status' => self::status($order), 'due' => $order->due,
+                    'handover_method' => $order->handover_method,
+                    'price' => $order->price, 'deposit' => $order->deposit,
+                    'paid' => $paid->sum('amount'), 'balance' => $order->price - $paid->sum('amount'),
+                    'payments' => $paid->map(fn ($p) => ['amount' => $p->amount, 'created_at' => $p->created_at])->values(),
+                    'meetings' => $meetings->get($order->id, collect())->map(fn ($m) => [
+                        'id' => $m->id, 'status' => $m->status, 'starts_at' => $m->starts_at,
+                        'n' => $m->status === 'noshow' ? null : ++$number,
+                        'wish' => $m->status === 'reschedule' ? $wishes->get($m->id)?->note : null,
+                        'actions' => $frozen ? [] : array_values(array_intersect(self::ACTIONS,
+                            Fittings::actions($m->status, true))),
+                    ])->values(),
+                ];
+            })->values(),
+            'services' => Workflow::SERVICES,
+            'statuses' => self::PUBLIC,
+            'meetingStatuses' => Fittings::STATUSES,
+            'methods' => Handover::METHODS,
+            'stand' => app()->environment('staging'),
+        ]);
+    }
+
+    /** Клиентка подтверждает встречу или просит перенос. Чужой заказ — 404. */
+    public function meeting(Request $request, int $id, int $meeting)
+    {
+        $data = $request->validate([
+            'action' => ['required', 'string', Rule::in(self::ACTIONS)],
+            'from' => ['required', 'string', Rule::in(array_keys(Fittings::STATUSES))],
+            'note' => ['exclude_unless:action,request', 'required', 'string', 'max:500'],
+        ]);
+        $own = DB::table('orders')->where('id', $id)->where('email', $request->session()->get(self::SESSION))->exists();
+        abort_unless($own, 404);
+        MeetingController::change($id, $meeting, $data['action'], $data['from'], null, $data['note'] ?? null, null);
+        return redirect('/atelier/kabinet');
+    }
+}
