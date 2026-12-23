@@ -67,8 +67,11 @@ class AppServiceProvider extends ServiceProvider
         Inertia::share('me', fn () => ($user = Auth::user()) ? [
             'name' => $user->name ?: $user->email, 'admin' => $user->isAdmin(),
         ] : null);
-        if ($this->app->environment('staging')) {
+        // В командах cron нет запроса: ссылки в письмах строятся от APP_URL.
+        if ($this->app->environment('staging') || $this->app->runningInConsole()) {
             URL::forceRootUrl(config('app.url'));
+        }
+        if ($this->app->environment('staging')) {
             URL::forceScheme('https');
         }
     }
@@ -94,8 +97,10 @@ class AppServiceProvider extends ServiceProvider
                 'busy_timeout' => 5000,
             ]],
             'session.secure' => false,
-            // Письма (коды входа клиентки) не отправляются, а пишутся в storage/logs/mail-<env>.log.
-            'mail.default' => 'log',
+            // Письма (коды входа и уведомления) не отправляются, а пишутся в storage/logs/mail-<env>.log.
+            // Тест проверяет и сбой почты: порт 1 этой машины соединение не примет.
+            'mail.default' => $env === 'testing' && getenv('ATELIER_TEST_MAIL_DOWN') ? 'smtp' : 'log',
+            'mail.mailers.smtp' => ['transport' => 'smtp', 'host' => '127.0.0.1', 'port' => 1, 'timeout' => 5],
             'mail.mailers.log' => ['transport' => 'log', 'channel' => 'mail'],
             'logging.channels.mail' => ['driver' => 'single', 'path' => storage_path('logs/mail-'.$env.'.log')],
             'logging.default' => 'single',
@@ -134,6 +139,9 @@ class AppServiceProvider extends ServiceProvider
             'logging.default' => 'daily',
             'logging.channels.daily.days' => 30,
             'atelier.alert_to' => env('ATELIER_ALERT_TO'),
+            // Стенд пишет уведомления только этим адресатам; пусто — никому.
+            'atelier.notify_only' => array_values(array_filter(array_map(
+                ClientCodes::normalize(...), explode(',', (string) env('NOTIFY_ONLY'))))),
             // Пустой CRM_URL выключает передачу; события копятся в crm_jobs.
             'atelier.crm' => $crm === '' ? null : self::crm($crm, array_combine($keys = [
                 'CRM_KEY', 'CRM_SITE', 'CRM_CUSTOMER_SITES', 'CRM_ORDER_TYPE', 'CRM_STATUS_PREFIX',

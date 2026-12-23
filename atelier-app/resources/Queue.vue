@@ -5,12 +5,13 @@ import ClientEmail from './ClientEmail.vue'
 import Crm from './Crm.vue'
 import Handover from './Handover.vue'
 import Meetings from './Meetings.vue'
+import Notices from './Notices.vue'
 import Files from './Files.vue'
 import Payments from './Payments.vue'
 import Requests from './Requests.vue'
 import Shell from './Shell.vue'
 import Stage from './Stage.vue'
-import { changedAt, meetingTitle, when, type Attachment, type CrmState, type Meeting, type OrderRequest, type Receipt } from './format'
+import { changedAt, meetingTitle, when, type Attachment, type CrmState, type Meeting, type Notice, type OrderRequest, type Receipt } from './format'
 
 type Order = {
   id: number
@@ -37,6 +38,8 @@ type Order = {
   payments?: { uuid: string; amount: number; created_at: string }[]
   crm?: CrmState
   email?: string | null
+  no_telegram?: boolean
+  notices?: Notice[]
   email_history?: { from: string | null; to: string | null; author: string; created_at: string }[]
 }
 const props = defineProps<{
@@ -56,7 +59,7 @@ const search = ref('')
 const creating = ref(false)
 const form = useForm({
   customer: '', phone: '', email: '', garment: '', service: '', due: '', notes: '', price: '', deposit: '0',
-  request_id: null as number | null,
+  no_telegram: false, request_id: null as number | null,
 })
 const source = ref<OrderRequest | null>(null)
 function toggle() {
@@ -71,7 +74,7 @@ function accept(request: OrderRequest) {
   form.clearErrors()
   Object.assign(form, {
     customer: request.customer, phone: request.phone, email: request.email ?? '', garment: request.garment, service: request.service,
-    due: request.desired_date ?? '', notes: request.wishes ?? '', request_id: request.id,
+    due: request.desired_date ?? '', notes: request.wishes ?? '', no_telegram: request.no_telegram, request_id: request.id,
   })
   source.value = request
   creating.value = true
@@ -132,6 +135,10 @@ function save() {
         <input v-model="form.email" type="email" autocomplete="off">
         <span v-if="form.errors.email" role="alert">Проверьте почту</span>
       </label>
+      <label class="choice wide">
+        <input v-model="form.no_telegram" type="checkbox">
+        <span>Нет Telegram или неудобно получать в нём сообщения</span>
+      </label>
       <label class="wide">Заметки для мастера · без сумм
         <textarea v-model="form.notes" rows="3" maxlength="2000"></textarea>
       </label>
@@ -153,6 +160,7 @@ function save() {
           <span v-if="next(order)" class="next" :class="{ alert: order.attention }">{{ next(order) }}</span>
           <span v-if="order.crm && ['failed', 'choice'].includes(order.crm.state)" class="next alert">
             {{ order.crm.state === 'choice' ? 'RetailCRM: выбрать клиентку' : 'Не передан в RetailCRM' }}</span>
+          <span v-if="order.notices?.some(n => n.state === 'failed')" class="next alert">Письмо не отправлено</span>
           <span>{{ order.customer }}</span>
         </summary>
         <p class="service">{{ services[order.service] ?? order.service }}</p>
@@ -180,6 +188,10 @@ function save() {
           :methods="methods" :states="handoverStates" :inbound-states="inboundStates" />
         <ClientEmail v-if="admin && order.email_history" :id="order.id" :email="order.email ?? null"
           :history="order.email_history" />
+        <section v-if="admin && order.notices" class="notices">
+          <div class="row">Уведомления <b>{{ order.no_telegram ? 'Почта, без Telegram' : 'Почта' }}</b></div>
+          <Notices :notices="order.notices" />
+        </section>
         <Payments v-if="admin && order.payments" :id="order.id" :price="order.price!"
           :deposit="order.deposit!" :balance="order.balance!" :payments="order.payments" />
         <Crm v-if="order.crm" :id="order.id" :crm="order.crm" />

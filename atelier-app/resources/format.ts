@@ -44,6 +44,16 @@ export type CrmState = {
   candidates: { id: number; name: string; phones: string[]; email: string | null }[]
 }
 
+/** Письмо о заказе или заявке, только администратору. */
+export type Notice = {
+  id: number
+  title: string
+  state: 'sent' | 'sending' | 'pending' | 'failed' | 'skipped'
+  to: string | null
+  error: string | null
+  at: string
+}
+
 export type Attachment = { name: string; image: boolean; url: string }
 
 export type OrderRequest = {
@@ -63,5 +73,7 @@ export type OrderRequest = {
   consent_pd_at: string
   consent_pd_version: string
   consent_marketing_at: string | null
+  no_telegram: boolean
+  notices: Notice[]
   files: Attachment[]
 }

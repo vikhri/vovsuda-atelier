@@ -350,6 +350,7 @@ try {
   await picker.setInputFiles([{ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }])
   await guest.getByText('подходят только JPG').waitFor()
   await guest.getByLabel('Откуда вы о нас узнали').selectOption('telegram')
+  await guest.getByText('У меня нет Telegram').click()
   await guest.getByText('Даю согласие на обработку').click()
   assert(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await guest.waitForTimeout(3100)
@@ -392,6 +393,7 @@ try {
   assert.equal(requests.filter(r => r.garment === direct).length, 1)
   assert(!requests.some(r => r.garment.startsWith(direct + ' ')))
   const directRequest = requests.find(r => r.garment === direct)
+  assert.deepEqual([sent.no_telegram, directRequest.no_telegram], [true, false])
 
   // Вложения: гостю — вход, мастеру до заказа — 403, администратору — файл с защитными заголовками.
   assert(!('requests' in (await (await master.request.get(base, { headers: { 'X-Inertia': 'true' } })).json()).props))
@@ -861,6 +863,127 @@ try {
   assert.equal(mails(mine).length, 1)
   await client.context().close()
 
+  {
+    // Уведомления: одно письмо на публичное изменение, исправленная сразу ошибка письма не даёт.
+    const notify = async (at, extra = {}) => (await promisify(execFile)('php', ['artisan', 'atelier:notify', '--limit=5000',
+      ...(at ? ['--at=' + at.toISOString()] : [])], { env: { ...env, ...extra } })).stdout
+    const later = (minutes = 11) => new Date(Date.now() + minutes * 60000)
+    const subjects = email => mails(email).map(entry => {
+      const raw = entry.match(/^Subject: (.*(?:\r?\n[ \t].*)*)/m)[1]
+      return raw.replace(/\?=\s+=\?/g, '?==?').replace(/\r?\n(?=[ \t])/g, '').replace(/=\?utf-8\?Q\?(.*?)\?=/gi, (_, text) => qp(text.replace(/_/g, ' ')))
+        .replace(/ — ателье VOVSUDA$/, '')
+    })
+    const place = async (name, fields = {}) => {
+      const email = name + '-' + tag + '@example.test', garment = 'Уведомления ' + name + ' ' + tag
+      assert.equal(await post(admin, '/orders', { customer: 'Тест Письмова', phone: '+70000000055', email, garment,
+        service: 'repair', due: '2031-05-14', price: '100', deposit: '0', ...fields }), 302)
+      return { email, ...(await queue(admin)).find(o => o.garment === garment) }
+    }
+    const stage = (order, from, to) => post(admin, '/orders/' + order.id + '/stage', { from, to })
+    const undo = async order => post(admin, '/orders/' + order.id + '/stage/undo', { change: (await byId(admin, order.id)).undo.id })
+    const journal = async order => (await byId(admin, order.id)).notices.map(n => [n.title, n.state])
+    // Письма прошлых шагов уходят первыми и дальше не мешают.
+    await notify(later())
+    const formMail = mails('vera.zayavkina@example.test').map(qp).find(text => text.includes('Мы получили вашу заявку № ' + requestId + '.'))
+    assert(formMail && !formMail.includes('Вера') && !formMail.includes(wanted))
+
+    const order = await place('status')
+    await notify()
+    assert.deepEqual(subjects(order.email), ['Заказ № ' + order.id + ' оформлен'])
+    assert(qp(mails(order.email)[0]).includes('пн–пт с 10:00 до 19:00, по предварительной записи. Записаться: +7 916 793-52-08.'))
+    assert(qp(mails(order.email)[0]).includes('http://127.0.0.1:8123/atelier/kabinet'))
+    // Готовность отметили и сразу вернули: письма нет. Внутренние стадии клиентке не сообщаются.
+    assert.equal(await stage(order, 'sewing', 'ready'), 302)
+    await notify()
+    assert.equal(await undo(order), 302)
+    assert.equal(await stage(order, 'sewing', 'fixes'), 302)
+    await notify(later())
+    assert.equal(await stage(order, 'fixes', 'finishing'), 302)
+    await notify(later())
+    assert.equal(mails(order.email).length, 1)
+    // Готово → правки → готово внутри паузы: одно письмо.
+    for (const [from, to] of [['finishing', 'ready'], ['ready', 'fixes'], ['fixes', 'ready']]) assert.equal(await stage(order, from, to), 302)
+    await notify(later())
+    await notify(later())
+    const about = 'Заказ № ' + order.id
+    assert.deepEqual(subjects(order.email).slice(1), [about + ' готов'])
+    // Тот же статус после возврата внутри паузы повторно не приходит.
+    assert.equal(await stage(order, 'ready', 'fixes'), 302)
+    assert.equal(await stage(order, 'fixes', 'ready'), 302)
+    await notify(later())
+    assert.equal(mails(order.email).length, 2)
+    // Клиентке сказали «готово», а заказ вернулся в работу: письмо о доработке, затем снова о готовности.
+    assert.equal(await stage(order, 'ready', 'fixes'), 302)
+    await notify(later())
+    assert.equal(await stage(order, 'fixes', 'finishing'), 302)
+    await notify(later())
+    assert.equal(await stage(order, 'finishing', 'ready'), 302)
+    await notify(later())
+    assert.deepEqual(subjects(order.email).slice(2), [about + ': нужна доработка', about + ' готов'])
+    // Доставка: письмо при передаче, о «Доставлено» не пишем.
+    assert.equal(await post(admin, '/orders/' + order.id + '/handover/method', { method: 'delivery' }), 302)
+    for (const mark of ['send', 'deliver']) {
+      assert.equal(await post(admin, '/orders/' + order.id + '/handover', { mark }), 302)
+      await notify(later())
+    }
+    assert.deepEqual(subjects(order.email).slice(4), [about + ' передан в доставку'])
+
+    // Встреча: предложение, перенос до письма и после, подтверждение, напоминание накануне.
+    const visit = await place('meeting', { service: 'pattern', no_telegram: true })
+    assert.equal(visit.no_telegram, true)
+    const day = later(5 * 1440).toISOString().slice(0, 10)
+    const meeting = async () => (await byId(admin, visit.id)).meetings.at(-1)
+    const act = async (action, data = {}) => post(admin, '/orders/' + visit.id + '/meetings/' + (await meeting()).id + '/status',
+      { action, from: (await meeting()).status, ...data })
+    assert.equal(await post(admin, '/orders/' + visit.id + '/meetings', { starts_at: day + 'T12:00' }), 302)
+    assert.equal(await act('move', { starts_at: day + 'T13:00' }), 302)
+    await notify(later())
+    const told = () => subjects(visit.email).slice(1).map(s => s.replace(/\d+ [а-я]+, /, ''))
+    assert.deepEqual(told(), ['Примерка 13:00: подтвердите время'])
+    assert.equal(await act('move', { starts_at: day + 'T14:00' }), 302)
+    await notify(later())
+    assert.equal(await act('confirm'), 302)
+    await notify(later())
+    await notify(later())
+    assert.deepEqual(told().slice(1), ['Новое время примерки: 14:00', 'Примерка подтверждена: 14:00'])
+    const eve = hour => new Date(Date.parse(day + 'T00:00:00Z') - 86400000 + hour * 3600000)
+    await notify(eve(6)) // 9:00 в Москве
+    assert.equal(told().length, 3)
+    await notify(eve(8))
+    await notify(eve(9))
+    assert.deepEqual(told().slice(3), ['Завтра примерка в 14:00'])
+
+    // Клиентка просит перенос: письмо команде с пожеланием, без её контактов. Мастеру не пишем.
+    const teamMail = mails('admin@atelier.test').map(qp).find(text => text.includes('по заказу № ' + ownOrder.id + ':'))
+    assert(teamMail.includes('Лучше вечером в будни') && !teamMail.includes(mine))
+    assert.equal(mails('master@atelier.test').length, 0)
+
+    // Почта не работает: ателье работает, письмо ждёт, администратор видит причину и повторяет сам.
+    const down = await place('down')
+    await notify(null, { ATELIER_TEST_MAIL_DOWN: '1' })
+    assert.deepEqual(await journal(down), [['Заказ оформлен', 'pending']])
+    const waiting = (await byId(admin, down.id)).notices[0]
+    assert.equal(waiting.error, 'Почта хостинга не приняла письмо')
+    await notify()
+    assert.equal(mails(down.email).length, 0)
+    assert.equal(await post(master, '/notices/' + waiting.id + '/retry', {}), 403)
+    assert.equal(await post(admin, '/notices/' + waiting.id + '/retry', {}), 302)
+    await notify()
+    assert.deepEqual([mails(down.email).length, await journal(down)], [1, [['Заказ оформлен', 'sent']]])
+    assert.equal(await post(admin, '/notices/' + waiting.id + '/retry', {}), 302)
+    await notify()
+    assert.equal(mails(down.email).length, 1)
+    // Без почты письма нет, причина видна. Мастеру журнал и отметка о Telegram не передаются.
+    const silent = await place('silent', { email: '' })
+    await notify()
+    assert.equal((await byId(admin, silent.id)).notices[0].error, 'Почта не указана')
+    assert((await queue(master)).every(o => !('notices' in o) && !('no_telegram' in o)))
+    await admin.getByText('Обновить').click()
+    await admin.getByText(order.garment, { exact: true }).click()
+    await admin.locator('details[open] .notices').getByText('Нужна доработка · отправлено', { exact: false }).waitFor()
+    assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
+
   // Выход завершает сессию на сервере: прежняя cookie не действует, сессия мастера не затронута.
   const adminCookies = await admin.context().cookies()
   await admin.getByText('Выйти').click()
@@ -872,7 +995,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, demo DB unchanged')
+  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, two receipts, replay, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, reminder, team, mail failure and retry, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

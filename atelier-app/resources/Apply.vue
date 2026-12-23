@@ -15,7 +15,7 @@ const utm = Object.fromEntries(['utm_source', 'utm_medium', 'utm_campaign', 'utm
   .map(key => [key, (params.get(key) ?? '').slice(0, 150)]))
 const form = useForm({
   service: '', customer: '', phone: '', email: '', garment: '', desired_date: '', wishes: '', reference_url: '',
-  heard_from: '', consent_pd: false, consent_marketing: false, files: [] as File[],
+  heard_from: '', no_telegram: false, consent_pd: false, consent_marketing: false, files: [] as File[],
   uuid: props.uuid, started: props.started, website: '', ...utm,
 })
 const types: Record<string, string> = { 'image/jpeg': 'JPG', 'image/png': 'PNG', 'image/webp': 'WebP', 'application/pdf': 'PDF' }
@@ -105,6 +105,10 @@ function send() {
           <option value="">Не указывать</option>
           <option v-for="(title, key) in heard" :key="key" :value="key">{{ title }}</option>
         </select>
+      </label>
+      <label class="choice">
+        <input v-model="form.no_telegram" type="checkbox">
+        <span>У меня нет Telegram или неудобно получать в нём сообщения. О заказе мы в любом случае пишем на почту</span>
       </label>
       <label class="trap" aria-hidden="true">Сайт<input v-model="form.website" tabindex="-1" autocomplete="off"></label>
       <label class="choice">
