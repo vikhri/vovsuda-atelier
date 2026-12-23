@@ -8,7 +8,7 @@ use Illuminate\Support\Carbon;
 final class NoticeTexts
 {
     public const ADDRESS = 'Семёновский переулок, 19, 3-й этаж, м. Семёновская';
-    public const HOURS = 'ежедневно с 10:00 до 19:00';
+    public const HOURS = 'пн–пт с 10:00 до 19:00, по предварительной записи';
 
     /** @return array{0:string,1:list<string>} тема и абзацы */
     public static function request(int $id): array
