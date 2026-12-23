@@ -67,8 +67,11 @@ class AppServiceProvider extends ServiceProvider
         Inertia::share('me', fn () => ($user = Auth::user()) ? [
             'name' => $user->name ?: $user->email, 'admin' => $user->isAdmin(),
         ] : null);
-        if ($this->app->environment('staging')) {
+        // В командах cron нет запроса: ссылки в письмах строятся от APP_URL.
+        if ($this->app->environment('staging') || $this->app->runningInConsole()) {
             URL::forceRootUrl(config('app.url'));
+        }
+        if ($this->app->environment('staging')) {
             URL::forceScheme('https');
         }
     }

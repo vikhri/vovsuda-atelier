@@ -848,6 +848,21 @@ try {
     }
   }
 
+  // Выход: прежняя cookie не действует, использованный код повторно не впускает.
+  const clientCookies = await client.context().cookies()
+  await client.getByRole('button', { name: 'Выйти' }).click()
+  await client.getByRole('button', { name: 'Получить код' }).waitFor()
+  assert.equal(await cabinet(client), 302)
+  const replayClient = await browser.newContext()
+  await replayClient.addCookies(clientCookies)
+  assert.equal((await replayClient.request.get(base + '/kabinet', { maxRedirects: 0 })).status(), 302)
+  await replayClient.close()
+  assert.equal(await post(client, '/kabinet/kod', { email: mine }), 302)
+  assert.equal(await post(client, '/kabinet/vhod', { code }), 302)
+  assert.equal(await cabinet(client), 302)
+  assert.equal(mails(mine).length, 1)
+  await client.context().close()
+
   {
     // Уведомления: одно письмо на публичное изменение, исправленная сразу ошибка письма не даёт.
     const notify = async (at, extra = {}) => (await promisify(execFile)('php', ['artisan', 'atelier:notify', '--limit=5000',
@@ -876,6 +891,7 @@ try {
     await notify()
     assert.deepEqual(subjects(order.email), ['Заказ № ' + order.id + ' оформлен'])
     assert(qp(mails(order.email)[0]).includes('Ждём вашу вещь в ателье'))
+    assert(qp(mails(order.email)[0]).includes('http://127.0.0.1:8123/atelier/kabinet'))
     // Готовность отметили и сразу вернули: письма нет. Внутренние стадии клиентке не сообщаются.
     assert.equal(await stage(order, 'sewing', 'ready'), 302)
     await notify()
@@ -967,21 +983,6 @@ try {
     await admin.locator('details[open] .notices').getByText('Нужна доработка · отправлено', { exact: false }).waitFor()
     assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
-
-  // Выход: прежняя cookie не действует, использованный код повторно не впускает.
-  const clientCookies = await client.context().cookies()
-  await client.getByRole('button', { name: 'Выйти' }).click()
-  await client.getByRole('button', { name: 'Получить код' }).waitFor()
-  assert.equal(await cabinet(client), 302)
-  const replayClient = await browser.newContext()
-  await replayClient.addCookies(clientCookies)
-  assert.equal((await replayClient.request.get(base + '/kabinet', { maxRedirects: 0 })).status(), 302)
-  await replayClient.close()
-  assert.equal(await post(client, '/kabinet/kod', { email: mine }), 302)
-  assert.equal(await post(client, '/kabinet/vhod', { code }), 302)
-  assert.equal(await cabinet(client), 302)
-  assert.equal(mails(mine).filter(entry => /кабинет ателье VOVSUDA: \d{6}/.test(qp(entry))).length, 1)
-  await client.context().close()
 
   // Выход завершает сессию на сервере: прежняя cookie не действует, сессия мастера не затронута.
   const adminCookies = await admin.context().cookies()
