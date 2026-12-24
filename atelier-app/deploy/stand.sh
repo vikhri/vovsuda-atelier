@@ -81,7 +81,7 @@ link_webroot() { # заглушка, .htaccess и ссылка на сборку
 Options -Indexes +FollowSymLinks
 DirectoryIndex index.php
 RewriteEngine On
-RewriteRule ^build/assets/[\w.-]+\.(?:js|css|woff2)$ - [END]
+RewriteRule ^build/assets/[\w.-]+\.(?:js|css|woff2|jpg|png)$ - [END]
 RewriteRule ^ index.php [END]
 EOF
     chmod 644 "$w/atelier/index.php" "$w/atelier/.htaccess"
@@ -265,15 +265,18 @@ check)
         expect "POST /atelier/login без CSRF" 419 "$(code -X POST -d 'x=1' "$base/atelier/login")"
     fi
     expect "http://…/atelier/login" 301 "$(code "${base/https:/http:}/atelier/login")"
-    for spec in /atelier:301 /atelier/:302 /atelier/login:200 /atelier/zayavka:200 /atelier/kabinet:302 /atelier/kabinet/vhod:200 /atelier/oplata:200 /atelier/up:200 /atelier/nope:404 \
+    for spec in /atelier:301 /atelier/:200 /atelier/orders:302 /atelier/login:200 /atelier/zayavka:200 /atelier/kabinet:302 /atelier/kabinet/vhod:200 /atelier/oplata:200 /atelier/up:200 /atelier/nope:404 \
         /atelier/build/manifest.json:404 /atelier/index.php:404 /atelier/../composer.json:403 /catalog/:404 /:403; do
         expect "${spec%:*}" "${spec##*:}" "$(code ${auth[@]+"${auth[@]}"} "$base${spec%:*}")"
     done
-    expect "/atelier/ → куда" "$base/atelier/login" "$(get -o /dev/null -w '%{redirect_url}' ${auth[@]+"${auth[@]}"} "$base/atelier/")"
+    expect "/atelier/orders → куда" "$base/atelier/login" "$(get -o /dev/null -w '%{redirect_url}' ${auth[@]+"${auth[@]}"} "$base/atelier/orders")"
     expect "/atelier/up тело" ok "$(get ${auth[@]+"${auth[@]}"} "$base/atelier/up")"
     expect "/catalog/ тело (заглушка Битрикса)" bitrix-urlrewrite-stub "$(get ${auth[@]+"${auth[@]}"} "$base/catalog/")"
     asset=$(get ${auth[@]+"${auth[@]}"} "$base/atelier/login" | grep -o '/atelier/build/assets/[^"]*\.js' | head -n1)
     expect "${asset:-ссылка на js}" 200 "$(code ${auth[@]+"${auth[@]}"} "$base$asset")"
+    # Фото главной: Apache отдаёт их по списку расширений в <webroot>/atelier/.htaccess.
+    asset=/atelier/build/assets/$(cd "$root/current/public/atelier/build/assets" && ls -- *.jpg | head -n1)
+    expect "$asset" 200 "$(code ${auth[@]+"${auth[@]}"} "$base$asset")"
     cookies=$(get -o /dev/null -D - ${auth[@]+"${auth[@]}"} "$base/atelier/login" | grep -i '^set-cookie' | tr -d '\r')
     for name in vovsuda_atelier_staging vovsuda_atelier_xsrf_staging; do
         line=$(grep -i "^set-cookie: $name=" <<< "$cookies" || true)

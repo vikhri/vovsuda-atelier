@@ -192,7 +192,7 @@ final class CrmSync
             'firstName' => $first, 'lastName' => $last,
             'phone' => $order->phone, 'email' => $order->email,
             ...self::money($order),
-            'managerComment' => 'Ателье, заказ № '.$order->id.'. Стадии и оплаты меняются только в '.url('/atelier'),
+            'managerComment' => 'Ателье, заказ № '.$order->id.'. Стадии и оплаты меняются только в '.url('/atelier/orders'),
             'source' => $source ? array_filter([
                 'source' => $source->utm_source, 'medium' => $source->utm_medium, 'campaign' => $source->utm_campaign,
                 'keyword' => $source->utm_term, 'content' => $source->utm_content,

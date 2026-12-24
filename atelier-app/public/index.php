@@ -8,7 +8,7 @@ if (PHP_SAPI !== 'cli-server' || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1'
 }
 
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-if (preg_match('~^/atelier/build/assets/[\w.-]+\.(js|css|woff2)$~D', $path) && is_file(__DIR__.$path)) {
+if (preg_match('~^/atelier/build/assets/[\w.-]+\.(js|css|woff2|jpg|png)$~D', $path) && is_file(__DIR__.$path)) {
     return false;
 }
 

@@ -177,6 +177,6 @@ class StaffController
             return $employee;
         });
         StaffSession::start($request, $employee);
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 }

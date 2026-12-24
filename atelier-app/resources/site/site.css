@@ -1,0 +1,119 @@
+/* Шапка и подвал: размеры и цвета сняты с vovsuda.com 24.12.2026 на 1440, 1024, 768 и 390 px. */
+.sh,.sf { font-variant-numeric:normal; -webkit-font-smoothing:auto }
+.sh a,.sf a { text-decoration:none; color:inherit }
+.sh button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer }
+.si { display:block; flex:none; fill:currentColor }
+
+/* Содержимое не шире 1464 px, как на сайте. */
+.sh { --side:max(32px,calc((100% - 1464px) / 2)) }
+/* Верхняя строка уезжает при прокрутке, основная остаётся. */
+.sh { position:sticky; top:-38px; z-index:20; height:127px; background:#fff; color:#222228; border-bottom:1px solid #ebebee; line-height:24px }
+.sh .si { color:#555558 }
+.sh a:hover,.sh a:hover .si,.sh button:hover .si { color:#6c655c }
+.sh-top { height:38px; padding:11px var(--side) 0; display:flex; justify-content:space-between }
+.sh-top nav { display:flex }
+.sh-item { position:relative }
+.sh-item > a { display:flex; align-items:center; gap:6.5px; padding:0 8px; font-size:13px; line-height:26px; font-weight:375 }
+.sh-drop { position:absolute; z-index:3; top:34px; left:0; width:280px; padding:8px; background:#fff; box-shadow:0 10px 30px rgba(0,0,0,.1); visibility:hidden; opacity:0; transition:opacity .15s }
+.sh-drop::before { content:''; position:absolute; left:0; right:0; top:-10px; height:10px }
+.sh-item:hover .sh-drop,.sh-item:focus-within .sh-drop { visibility:visible; opacity:1 }
+.sh-drop a { display:block; padding:9px 16px 10px; margin-bottom:2px; font-size:15px; line-height:22px }
+.sh-drop a:last-child { margin-bottom:0 }
+.sh-phone > a { display:flex; align-items:center; gap:4px; font-size:14px; line-height:26px }
+.sh-contacts { position:absolute; z-index:4; top:0; right:calc(var(--side) - 32px); width:280px; padding:14px 20px 20px; background:#fff; box-shadow:0 10px 30px rgba(0,0,0,.1); font-size:14px; line-height:20px; display:grid; justify-items:start; visibility:hidden; opacity:0; transition:opacity .15s }
+.sh-phone:hover .sh-contacts,.sh-phone:focus-within .sh-contacts { visibility:visible; opacity:1 }
+.sh-contacts small { font-size:13px; line-height:18px; color:#8d8d8d; margin:12px 0 4px }
+.sh-contacts hr { width:100%; margin:24px 0 12px; border:0; border-top:1px solid #ebebee }
+.sh-strong { font-weight:500 }
+.sh .sh-catalog:hover { color:#fff; background:#5a544c }
+.sh-tg { margin-top:24px; height:24px }
+.sh-main { height:88px; padding:0 var(--side); display:flex; align-items:center; position:relative }
+.sh-logo { flex:none; width:215px; margin:0 64px 0 0 }
+.sh-logo img { display:block; width:215px; height:auto }
+.sh-main .sh-catalog { flex:none; width:278px; height:44px; margin-right:16px; display:flex; align-items:center; justify-content:center; gap:13px; font-size:14px; font-weight:500; color:#fff; background:#6c655c; transition:background-color .15s }
+.sh .sh-catalog .si,.sh .sh-catalog:hover .si { color:#fff }
+.sh-tools .sh-narrow,.sh-burger { display:none }
+.sh-tools { flex:none; display:flex; gap:32px; margin-left:auto }
+.sh-tools a { display:grid; justify-items:center; align-content:center; font-size:13px; line-height:19px }
+.sh-tools .si { height:20px }
+.sh .sh-compare .si { color:#000 }
+.sh-tools a > span { padding-top:7px }
+.sh-goods { position:absolute; left:0; right:0; top:127px; padding:29px var(--side) 32px; display:flex; justify-content:space-between; background:#fff; box-shadow:0 20px 30px rgba(0,0,0,.08) }
+.sh-goods nav { flex:1; max-width:1087px; display:grid; grid-template-columns:repeat(4,1fr); align-content:start; column-gap:32px; row-gap:32px; font-size:16px }
+.sh-card { flex:none; position:relative; width:264px; height:320px; margin-left:19px }
+.sh-card img { width:100%; height:100%; object-fit:cover; display:block }
+.sh-card::after { content:''; position:absolute; inset:50% 0 0; background:linear-gradient(transparent,rgba(0,0,0,.5)) }
+.sh .sh-card small,.sh .sh-card span { position:absolute; z-index:1; left:20px; color:#fff }
+.sh-card small { bottom:48px; font-size:13px; line-height:18px; opacity:.8 }
+.sh-card span { bottom:20px }
+.sh-side { margin:0; border:0; padding:0; width:min(100% - 14px,376px); max-width:none; height:100dvh; max-height:none; color:#222228 }
+.sh-side::backdrop { background:rgba(34,37,42,.6); backdrop-filter:blur(4px) }
+.sh-side > div { padding:16px 12px 32px; font-size:15px; line-height:22px }
+.sh-side .sh-close { display:grid; place-items:center; width:32px; height:32px; margin:0 6px 20px auto }
+.sh-side a,.sh-side summary { display:flex; align-items:center; gap:8px; min-height:42px; padding:0 12px }
+.sh-side .sh-catalog { justify-content:center; height:44px; margin-bottom:20px; font-weight:500; color:#fff; background:#6c655c }
+.sh-side a > .si { width:20px }
+.sh-side hr { margin:20px 0; border:0; border-top:1px solid #ebebee }
+.sh-side summary { justify-content:space-between; cursor:pointer; list-style:none }
+.sh-side summary::-webkit-details-marker,.sf summary::-webkit-details-marker { display:none }
+.sh-side details[open] summary .si { transform:rotate(90deg) }
+.sh-side details a { padding-left:28px }
+.sh-side p { margin:0 0 16px; padding:0 12px }
+
+@media (max-width:1300px) {
+  .sh-logo { margin-right:32px }
+}
+@media (max-width:1200px) {
+  .sh-tools a > span { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%) }
+}
+@media (max-width:991px) {
+  .sh { top:0; height:61px }
+  .sh-top,.sh-main > .sh-catalog,.sh-goods { display:none }
+  .sh-main { height:60px; padding:0 24px }
+  .sh-burger { display:grid; place-items:center; flex:none; width:56px; height:52px; margin:0 12px 0 -20px }
+  .sh-burger .si { width:16px }
+  .sh-logo { margin:0 auto 0 0; width:119px }
+  .sh-logo img { width:119px }
+  .sh-tools { margin:0 }
+  .sh-tools .sh-narrow { display:grid; align-items:center; justify-items:center }
+  .sh-tools a { min-width:20px; height:44px }
+}
+@media (max-width:767px) {
+  .sh-main { padding:0 16px }
+  .sh-burger { margin-right:0 }
+  .sh-tools { gap:20px }
+  .sh-tools .sh-compare,.sh-tools .sh-heart { display:none }
+}
+
+.sf { background:#6b645c; color:#fff; border-top:1px solid #ebebee; font-size:13px; line-height:20px }
+.sf a:hover { opacity:.75 }
+.sf-main { padding:48px max(32px,calc((100% - 1464px) / 2)); display:grid; grid-template-columns:repeat(4,1fr); column-gap:12px; align-items:start }
+.sf-logo { grid-column:1/-1; justify-self:start; height:62px }
+.sf-logo img { display:block; width:190px; height:auto }
+.sf-about { font-size:14px; line-height:21.7px; font-weight:380 }
+.sf-about p { margin:0 0 21.5px }
+.sf-about small + p { margin-top:2px }
+.sf-about small { display:block; font-size:13px; line-height:26px; font-weight:400; text-transform:uppercase; opacity:.5 }
+.sf-about .sf-social { display:flex; gap:10px; margin:10px 0 0 }
+.sf-social img { display:block; margin-bottom:7px }
+.sf-col { display:grid; justify-items:start; gap:13px; padding-right:20px }
+.sf-head { margin-bottom:8px }
+.sf-gap { margin-top:8px }
+.sf-bottom { margin:0 max(32px,calc((100% - 1464px) / 2)); padding:48px 0; border-top:1px solid #ebebee; display:flex; flex-wrap:wrap; gap:7px 32px; line-height:18px }
+.sf-bottom span { margin-right:auto; color:#8d8d8d }
+
+@media (max-width:991px) {
+  .sf-main { padding:40px 24px; grid-template-columns:repeat(3,1fr) }
+  .sf-bottom { margin:0 24px; padding:40px 0 }
+}
+@media (max-width:767px) {
+  .sf-main { padding:52px 16px 0; grid-template-columns:1fr }
+  .sf-about { padding-bottom:17px; margin-bottom:0; border-bottom:1px solid #ebecef }
+  .sf-col { display:block; padding:24px 0 16px; border-bottom:1px solid #ebecef }
+  .sf-col summary { width:100%; display:flex; justify-content:space-between; align-items:center; cursor:pointer; list-style:none }
+  .sf-col[open] summary .si { transform:rotate(180deg) }
+  .sf-col a { display:block; margin-top:13px }
+  .sf-col .si-down { color:#fff }
+  .sf-bottom { margin:0 16px; border-top:0 }
+  .sf-bottom span { width:100% }
+}

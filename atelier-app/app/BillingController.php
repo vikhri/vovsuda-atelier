@@ -63,7 +63,7 @@ class BillingController
             ]);
             Notices::invoice($id, $invoice);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Отозвать неоплаченный счёт. */
@@ -83,7 +83,7 @@ class BillingController
             Billing::ensureIdle($id, 'invoice');
             Billing::revoke($id);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Новая цена или доли этапов. Согласие с условиями клиентка даёт заново. */
@@ -121,7 +121,7 @@ class BillingController
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Отмена заказа: счёт отзывается, работа останавливается, вещь можно отдать без оплаты. */
@@ -146,7 +146,7 @@ class BillingController
             ]);
             CrmSync::cancelled($id);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Ошибочная отмена: заказ возвращается в работу с прежней стадией. */
@@ -169,7 +169,7 @@ class BillingController
             DB::table('order_cancellations')->where('order_id', $id)->whereNull('reverted_at')
                 ->update(['reverted_by' => $request->user()->id, 'reverted_at' => now()]);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Вернуть деньги по отменённому заказу за вычетом удержания. */
@@ -186,7 +186,7 @@ class BillingController
             (int) $data['available'], trim($data['reason']), $request->user()->id));
         // Решение уже записано: если связь оборвётся, возврат доведёт atelier:payments.
         array_map(Refunds::process(...), $parts);
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     public function retryRefund(Request $request, int $id, int $refund)
@@ -195,7 +195,7 @@ class BillingController
         if ($uuid = Refunds::again($id, $refund)) {
             Refunds::process($uuid);
         }
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     public function retryReceipt(Request $request, int $id, int $receipt)
@@ -203,14 +203,14 @@ class BillingController
         abort_unless($request->user()->isAdmin(), 403);
         Receipts::again($id, $receipt);
         Receipts::process($receipt);
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     public function manualReceipt(Request $request, int $id, int $receipt)
     {
         abort_unless($request->user()->isAdmin(), 403);
         Receipts::manual($id, $receipt);
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Клиентка переходит к оплате. Чужой заказ — 404. */
