@@ -198,6 +198,14 @@ class BillingController
         return redirect('/atelier');
     }
 
+    public function retryReceipt(Request $request, int $id, int $receipt)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        Receipts::again($id, $receipt);
+        Receipts::process($receipt);
+        return redirect('/atelier');
+    }
+
     /** Клиентка переходит к оплате. Чужой заказ — 404. */
     public function pay(Request $request, int $id)
     {

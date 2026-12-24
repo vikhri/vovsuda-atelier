@@ -30,6 +30,8 @@ export type Billing = {
   refunds: { amount: number; returned: number; withheld: number; reason: string; author: string; created_at: string
     state: 'done' | 'waiting' | 'failed'; failed: { id: number; amount: number; error: string }[] }[]
   refundable: number | null
+  receipts: { id: number; kind: 'payment' | 'refund' | 'closing'; amount: number; created_at: string
+    state: 'new' | 'pending' | 'succeeded' | 'failed'; error: string | null }[]
 }
 
 const rub = new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' })

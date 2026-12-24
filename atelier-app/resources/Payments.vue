@@ -50,6 +50,9 @@ function sendRefund() {
 // После первого решения форма спрятана: удержанное не вернуть случайно.
 const more = ref(false)
 const again = (id: number) => act.post(url('refunds/' + id + '/retry'), opts)
+const RECEIPT = { payment: 'предоплата', refund: 'возврат', closing: 'полный расчёт' }
+const RECEIPT_STATE = { new: 'ждёт отправки', pending: 'регистрируется', succeeded: 'зарегистрирован', failed: 'не прошёл' }
+const resend = (id: number) => act.post(url('receipts/' + id + '/retry'), opts)
 const manual = computed(() => props.billing.payments.filter(p => p.manual).reduce((sum, p) => sum + p.amount, 0))
 const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as Record<string, string>) })[0])
 </script>
@@ -82,6 +85,17 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
       <div v-for="part in item.failed" :key="part.id" class="moves">
         <span role="alert">{{ money(part.amount) }}: {{ part.error }}</span>
         <button type="button" class="outline" :disabled="act.processing" @click="again(part.id)">Повторить возврат</button>
+      </div>
+    </template>
+    <template v-for="item in billing.receipts" :key="item.id">
+      <div class="row">
+        <span>Чек, {{ RECEIPT[item.kind] }} {{ money(item.amount) }}</span>
+        <b :class="{ alert: item.state === 'failed' }">{{ RECEIPT_STATE[item.state] }}</b>
+      </div>
+      <div v-if="item.error" class="moves">
+        <span role="alert">{{ item.error }}</span>
+        <button v-if="item.state === 'failed'" type="button" class="outline" :disabled="act.processing" @click="resend(item.id)">
+          {{ item.kind === 'closing' ? 'Отправить чек снова' : 'Проверить чек снова' }}</button>
       </div>
     </template>
     <button v-if="billing.refundable && billing.refunds.length" type="button" class="link" :aria-expanded="more" @click="more = !more">

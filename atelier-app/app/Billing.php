@@ -111,7 +111,7 @@ final class Billing
     /**
      * Счета, начатые оплаты, согласия и отмены сразу для всех заказов страницы: число запросов не зависит от числа заказов.
      *
-     * @return callable(int): array{invoice:?object,attempt:?object,terms:\Illuminate\Support\Collection,cancel:?object,refunds:\Illuminate\Support\Collection}
+     * @return callable(int): array{invoice:?object,attempt:?object,terms:\Illuminate\Support\Collection,cancel:?object,refunds:\Illuminate\Support\Collection,receipts:\Illuminate\Support\Collection}
      */
     public static function load(iterable $orders): callable
     {
@@ -126,11 +126,12 @@ final class Billing
             ->get(['order_id', 'reason', 'employees.email as author', 'order_cancellations.created_at'])->keyBy('order_id');
 
         $refunds = Refunds::load($ids);
+        $receipts = Receipts::load($ids);
 
         return fn (int $id) => [
             'invoice' => $invoice = $invoices->get($id), 'attempt' => $invoice ? $attempts->get($invoice->id) : null,
             'terms' => $terms->get($id, collect()), 'cancel' => $cancels->get($id),
-            'refunds' => $refunds->get($id, collect()),
+            'refunds' => $refunds->get($id, collect()), 'receipts' => $receipts->get($id, collect()),
         ];
     }
 
@@ -160,6 +161,7 @@ final class Billing
                 && !$refunds->contains(fn ($r) => $r->returned > 0 || $r->state === 'waiting'),
             'refunds' => $refunds->map(fn ($r) => array_diff_key((array) $r, ['order_id' => 0]))->values(),
             'refundable' => Refunds::available($order, $payments, $refunds),
+            'receipts' => $loaded['receipts']->map(fn ($r) => array_diff_key((array) $r, ['order_id' => 0]))->values(),
         ];
     }
 
@@ -214,13 +216,14 @@ final class Billing
      * Попытка оплаты открытого счёта: действующая или новая.
      * Вызывается в транзакции с заблокированным заказом.
      */
-    private static function attempt(object $invoice): object
+    private static function attempt(object $order, object $invoice): object
     {
         $live = self::live($invoice->id);
         if (!$live) {
             DB::table('payment_attempts')->insert([
                 'uuid' => $uuid = Str::uuid()->toString(), 'invoice_id' => $invoice->id,
                 'amount' => $invoice->amount, 'state' => 'new', 'created_at' => now(),
+                'receipt' => Receipts::prepayment($order, $invoice),
             ]);
             $live = DB::table('payment_attempts')->where('uuid', $uuid)->first();
         }
@@ -238,14 +241,15 @@ final class Billing
         // Второй круг — когда прежняя попытка в ЮKassa уже отменена и нужна новая.
         for ($i = 0; $i < 2; $i++) {
             [$attempt, $invoice] = DB::transaction(function () use ($order, $guard) {
-                $invoice = $guard(Orders::lock($order));
-                return [self::attempt($invoice), $invoice];
+                $invoice = $guard($locked = Orders::lock($order));
+                return [self::attempt($locked, $invoice), $invoice];
             });
             // Повтор запроса, ответ на который потерялся, идёт с тем же ключом и вернёт тот же платёж.
             $state = self::apply($attempt->uuid, $attempt->yookassa_id
                 ? Yookassa::payment($attempt->yookassa_id)
                 : Yookassa::create($attempt->uuid, $attempt->amount,
-                    "Ателье, заказ № $order. ".self::KINDS[$invoice->kind], url('/atelier/oplata')));
+                    "Ателье, заказ № $order. ".self::KINDS[$invoice->kind], url('/atelier/oplata'),
+                    $attempt->receipt ? json_decode($attempt->receipt, true) : null));
             if ($state === 'pending') {
                 return DB::table('payment_attempts')->where('uuid', $attempt->uuid)->value('url');
             }
@@ -291,6 +295,7 @@ final class Billing
                     'created_at' => Carbon::parse($payment['captured_at'] ?? 'now')->utc()->toDateTimeString(),
                 ]);
                 CrmSync::payment($order, $uuid);
+                Receipts::paid($order, $attempt, $payment);
                 return 'succeeded';
             }
             if ($payment['status'] === 'canceled') {

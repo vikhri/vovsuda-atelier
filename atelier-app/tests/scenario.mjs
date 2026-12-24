@@ -20,14 +20,14 @@ const socket = createServer()
 await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve))
 const host = '127.0.0.1:' + socket.address().port
 await new Promise(resolve => socket.close(resolve))
-const base = 'http://' + host + '/atelier'
+let base = 'http://' + host + '/atelier'
 kassa.back = base + '/oplata'
 // Лимиты загрузки как на стенде: 5 файлов по 10 МБ.
 const server = spawn('php', ['-d', 'upload_max_filesize=10M', '-d', 'post_max_size=60M', '-S', host, '-t', 'public', 'public/index.php'], { env })
 server.stderr.on('data', data => {
   if (!/Accepted|Closing|\[200\]/.test(data)) console.error(data.toString())
 })
-let browser
+let browser, receiptServer
 try {
   browser = await chromium.launch(process.platform === 'win32' ? { channel: 'msedge' } : {})
   assert.equal(server.exitCode, null)
@@ -521,7 +521,7 @@ try {
   }
   const html = await (await master.request.get(base)).text()
   assert(!/price|deposit|payments|balance|shipment|1300051|0000-0000-42/.test(html))
-  for (const action of ['invoices', 'invoices/1/revoke', 'price', 'cancel', 'restore', 'refunds', 'refunds/1/retry']) {
+  for (const action of ['invoices', 'invoices/1/revoke', 'price', 'cancel', 'restore', 'refunds', 'refunds/1/retry', 'receipts/1/retry']) {
     assert.equal(await post(master, '/orders/' + initial.id + '/' + action, { kind: 'full', work: 1, delivery: '0' }), 403)
   }
   assert.equal(await post(master, '/orders', { role: 'admin' }), 403)
@@ -1273,6 +1273,170 @@ try {
     assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
 
+  {
+    // Чеки. До сих пор они были выключены: в запросах к ЮKassa их нет.
+    assert(kassa.bodies.length > 10 && kassa.bodies.every(body => !('receipt' in body)))
+    assert(!kassa.log.some(line => line.includes('/v3/receipts')))
+    const late = await crmless('Оплата без чека')
+    await settle(late)
+    // Включить чеки без налогового режима, без НДС или с НДС 0% нельзя.
+    for (const bad of ['on', 'on,2', 'on,,1', 'on,2,2', 'on,9,1', 'yes,2,1']) {
+      await assert.rejects(promisify(execFile)('php', ['artisan', 'atelier:payments'], { env: { ...env, ATELIER_TEST_RECEIPTS: bad } }), undefined, bad)
+    }
+    // Второй сервер на той же базе, с чеками: УСН «доходы», НДС 5% — видно, что ставка предоплаты расчётная.
+    const receiptEnv = { ...env, ATELIER_TEST_RECEIPTS: 'on,2,7' }
+    const free = createServer()
+    await new Promise(resolve => free.listen(0, '127.0.0.1', resolve))
+    const address = '127.0.0.1:' + free.address().port
+    await new Promise(resolve => free.close(resolve))
+    receiptServer = spawn('php', ['-S', address, '-t', 'public', 'public/index.php'], { env: receiptEnv, stdio: 'ignore' })
+    const plain = base
+    base = 'http://' + address + '/atelier'
+    await until(async () => (await fetch(base + '/up').catch(() => null))?.status === 200)
+
+    const cron = async (minutes = 0, using = receiptEnv) => promisify(execFile)('php', ['artisan', 'atelier:payments',
+      '--at=' + new Date(Date.now() + minutes * 60000).toISOString()], { env: using })
+    const place = async (name, fields = {}) => {
+      const garment = 'Чек: ' + name + ' ' + tag
+      assert.equal(await post(admin, '/orders', { customer: 'Тест Чекова', phone: '+70000000077', email: 'chek-' + tag + '@example.test', garment,
+        service: 'pattern', due: '2031-05-14', price: '34000', deposit: '17000', ...fields }), 302)
+      return (await queue(admin)).find(o => o.garment === garment).id
+    }
+    const ready = async id => {
+      const { service } = await byId(admin, id)
+      for (const [from, to] of service === 'repair' ? [['sewing', 'ready']] : [['sewing', 'finishing'], ['finishing', 'ready']]) {
+        assert.equal(await post(admin, '/orders/' + id + '/stage', { from, to }), 302)
+      }
+    }
+    const mark = (id, name) => post(admin, '/orders/' + id + '/handover', { mark: name })
+    const unmark = async id => post(admin, '/orders/' + id + '/handover/undo',
+      { field: 'handover_state', change: (await byId(admin, id)).handover.undo.handover_state.id })
+    const lines = receipt => receipt.items.map(i => [i.description, i.amount.value, i.vat_code, i.payment_mode])
+    const states = async id => (await billing(id)).receipts.map(r => [r.kind, r.amount, r.state])
+    const closings = from => kassa.receipts.slice(from).filter(r => r.items[0].payment_mode === 'full_payment' && r.type === 'payment')
+
+    // Предоплата: чек уходит вместе с платежом, доставка отдельной строкой.
+    const id = await place('платье')
+    await settle(id)
+    assert.deepEqual(kassa.bodies.at(-1).receipt, { customer: { email: payerMail }, tax_system_code: 2, items: [{
+      description: 'Пошив по готовым лекалам. Этап 1: материалы, лекала и раскрой. Заказ № ' + id, quantity: 1, measure: 'piece',
+      amount: { value: '17000.00', currency: 'RUB' }, vat_code: 9, payment_mode: 'full_prepayment', payment_subject: 'service' }] })
+    await ready(id)
+    assert.equal(await post(admin, '/orders/' + id + '/handover/method', { method: 'delivery' }), 302)
+    kassa.receipt = 'pending'
+    await settle(id, '500')
+    assert.deepEqual(lines(kassa.bodies.at(-1).receipt), [
+      ['Пошив по готовым лекалам. Этап 2: сборка, примерки и отделка. Заказ № ' + id, '17000.00', 9, 'full_prepayment'],
+      ['Доставка изделия. Заказ № ' + id, '500.00', 9, 'full_prepayment']])
+    assert.deepEqual(await states(id), [['payment', 1700000, 'succeeded'], ['payment', 1750000, 'pending']])
+    kassa.payments.at(-1).receipt_registration = kassa.receipts.at(-1).status = kassa.receipt = 'succeeded'
+    await cron()
+    assert.deepEqual((await states(id))[1], ['payment', 1750000, 'succeeded'])
+
+    // Ошибочная отметка: чек ждёт 10 минут, отмена его снимает.
+    const before = kassa.receipts.length
+    assert.equal(await mark(id, 'send'), 302)
+    assert.deepEqual((await states(id)).slice(2), [['closing', 1700000, 'new'], ['closing', 1750000, 'new']])
+    await cron(9)
+    assert.equal(await unmark(id), 302)
+    await cron(11)
+    assert.deepEqual([kassa.receipts.length, (await states(id)).length], [before, 2])
+    // Передали в доставку. Ответ потерялся, ключ забыт: чек находится поиском, второго нет. С выключенными чеками он ждёт.
+    assert.equal(await mark(id, 'send'), 302)
+    await cron(11, env)
+    assert.equal(kassa.receipts.length, before)
+    kassa.fault = 'lost'
+    await cron(11)
+    assert.equal(kassa.receipts.length, before + 2)
+    assert.deepEqual((await states(id)).slice(2).map(s => s[2]), ['new', 'new'])
+    kassa.fault = null
+    kassa.keys.clear()
+    for (let i = 0; i < 2; i++) await cron(12)
+    assert.equal(kassa.receipts.length, before + 2)
+    assert.deepEqual((await states(id)).slice(2), [['closing', 1700000, 'succeeded'], ['closing', 1750000, 'succeeded']])
+    assert.deepEqual(closings(before).map(lines), [
+      [['Пошив по готовым лекалам. Этап 1: материалы, лекала и раскрой. Заказ № ' + id, '17000.00', 7, 'full_payment']],
+      [['Пошив по готовым лекалам. Этап 2: сборка, примерки и отделка. Заказ № ' + id, '17000.00', 7, 'full_payment'],
+        ['Доставка изделия. Заказ № ' + id, '500.00', 7, 'full_payment']]])
+    assert.deepEqual(closings(before).map(r => r.settlements), ['17000.00', '17500.00']
+      .map(value => [{ type: 'prepayment', amount: { value, currency: 'RUB' } }]))
+    assert.equal(kassa.bodies.at(-1).customer.email, 'chek-' + tag + '@example.test')
+    // Отметку вернули и поставили снова: чек уже есть, второй не уходит. Отмена после него возвращает «полный расчёт».
+    assert.equal(await unmark(id), 302)
+    assert.equal(await mark(id, 'send'), 302)
+    await cron(30)
+    assert.equal(kassa.receipts.length, before + 2)
+    assert.equal(await unmark(id), 302)
+    const back = async (order, withheld) => post(admin, '/orders/' + order + '/refunds',
+      { withheld, available: (await billing(order)).refundable, reason: 'Ткань' })
+    assert.equal(await post(admin, '/orders/' + id + '/cancel', { reason: 'Отказ' }), 302)
+    assert.equal(await back(id, '0'), 302)
+    assert.deepEqual(kassa.bodies.slice(-2).map(b => lines(b.receipt).map(l => l.slice(1))),
+      [[['17000.00', 7, 'full_payment'], ['500.00', 7, 'full_payment']], [['17000.00', 7, 'full_payment']]])
+    assert.deepEqual((await states(id)).slice(4), [['refund', 1750000, 'succeeded'], ['refund', 1700000, 'succeeded']])
+
+    // Возврат до выдачи: доставка возвращается первой, целый платёж — без данных чека, остаток — снова с чеком.
+    const dropped = await place('отмена')
+    assert.equal(await post(admin, '/orders/' + dropped + '/handover/method', { method: 'delivery' }), 302)
+    await settle(dropped)
+    await settle(dropped, '500')
+    assert.equal(await post(admin, '/orders/' + dropped + '/cancel', { reason: 'Отказ' }), 302)
+    assert.equal(await back(dropped, '33000'), 302)
+    assert.deepEqual(lines(kassa.bodies.at(-1).receipt).map(l => l.slice(1)), [['1000.00', 9, 'full_prepayment'], ['500.00', 9, 'full_prepayment']])
+    assert.equal(await back(dropped, '5000'), 302)
+    assert.deepEqual(kassa.bodies.slice(-2).map(b => lines(b.receipt).map(l => l.slice(1))),
+      [[['16000.00', 9, 'full_prepayment']], [['12000.00', 9, 'full_prepayment']]])
+    assert.deepEqual((await states(dropped)).slice(2), [['refund', 150000, 'succeeded'], ['refund', 1600000, 'succeeded'], ['refund', 1200000, 'succeeded']])
+    const whole = await place('ремонт целиком', { service: 'repair', price: '1000', deposit: '0' })
+    await ready(whole)
+    await settle(whole)
+    assert.deepEqual(lines(kassa.bodies.at(-1).receipt), [['Ремонт и подгонка. Заказ № ' + whole, '1000.00', 9, 'full_prepayment']])
+    assert.equal(await post(admin, '/orders/' + whole + '/cancel', { reason: 'Отказ' }), 302)
+    assert.equal(await back(whole, '0'), 302)
+    assert(!('receipt' in kassa.bodies.at(-1)))
+
+    // Отказ в чеке виден администратору, повтор не создаёт лишнего. Мастер чеков не видит.
+    const repair = await place('ремонт', { service: 'repair', price: '1000', deposit: '0' })
+    await ready(repair)
+    await settle(repair)
+    assert.equal(await mark(repair, 'issue'), 302)
+    kassa.receipt = 'reject'
+    await cron(11)
+    assert.deepEqual((await states(repair)).at(-1), ['closing', 100000, 'failed'])
+    kassa.receipt = 'canceled'
+    const resend = async () => post(admin, '/orders/' + repair + '/receipts/' + (await billing(repair)).receipts.at(-1).id + '/retry', {})
+    assert.equal(await resend(), 302)
+    assert.equal((await billing(repair)).receipts.at(-1).error, 'ЮKassa не смогла зарегистрировать чек')
+    kassa.receipt = 'succeeded'
+    await admin.goto(base + '/')
+    await admin.getByText('Чек: ремонт ' + tag, { exact: true }).click()
+    assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await admin.locator('details[open]').getByRole('button', { name: 'Отправить чек снова' }).click()
+    await until(async () => (await states(repair)).at(-1)[2] === 'succeeded')
+    const total = kassa.receipts.length
+    assert.equal(await resend(), 302)
+    await cron(30)
+    assert.equal(kassa.receipts.length, total)
+    assert(!/receipts|full_payment/.test(await (await master.request.get(base)).text()))
+
+    // Чек предоплаты завис на три дня: видно администратору, после регистрации повторная проверка его закрывает.
+    const stuck = await place('завис', { service: 'repair', price: '1000', deposit: '0' })
+    await ready(stuck)
+    kassa.receipt = 'pending'
+    await settle(stuck)
+    await cron(3 * 1440 + 1)
+    assert.match((await billing(stuck)).receipts[0].error, /за три дня/)
+    kassa.payments.at(-1).receipt_registration = kassa.receipt = 'succeeded'
+    assert.equal(await post(admin, '/orders/' + stuck + '/receipts/' + (await billing(stuck)).receipts[0].id + '/retry', {}), 302)
+    assert.deepEqual(await states(stuck), [['payment', 100000, 'succeeded']])
+
+    // Оплата прошла, когда чеков не было: закрывать нечего.
+    assert.equal(await mark(late, 'issue'), 302)
+    assert.deepEqual(await states(late), [])
+    base = plain
+    await admin.goto(base + '/')
+  }
+
   // Выход завершает сессию на сервере: прежняя cookie не действует, сессия мастера не затронута.
   const adminCookies = await admin.context().cookies()
   await admin.getByText('Выйти').click()
@@ -1284,10 +1448,11 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, demo DB unchanged')
+  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing and refund receipts, lost, rejected and stuck receipts, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()
+  receiptServer?.kill()
   crm.close()
   kassa.close()
 }

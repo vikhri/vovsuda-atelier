@@ -96,6 +96,7 @@ const stage = (key: string) => props.stages[key] ?? key
 /** Что показать в строке очереди: состояние получения или ближайшая встреча. */
 function next(order: Order) {
   if (order.billing?.refunds.some(r => r.state === 'failed')) return 'Возврат не прошёл'
+  if (order.billing?.receipts.some(r => r.state === 'failed')) return 'Чек не прошёл'
   if (order.cancelled && order.billing?.refundable && !order.billing.refunds.length) return 'Заказ отменён · решить о возврате'
   if (order.handover.state) return props.handoverStates[order.handover.state]
   if (order.cancelled) return 'Заказ отменён'
@@ -169,7 +170,8 @@ function save() {
           <span>№ {{ order.id }} · <span class="tag">{{ stage(order.stage) }}</span></span>
           <time :datetime="order.due">Выдача {{ date.format(new Date(order.due + 'T00:00:00')) }}</time>
           <strong>{{ order.garment }}</strong>
-          <span v-if="next(order)" class="next" :class="{ alert: order.attention || order.billing?.refunds.some(r => r.state === 'failed') }">{{ next(order) }}</span>
+          <span v-if="next(order)" class="next" :class="{ alert: order.attention
+            || [...order.billing?.refunds ?? [], ...order.billing?.receipts ?? []].some(r => r.state === 'failed') }">{{ next(order) }}</span>
           <span v-if="order.crm && ['failed', 'choice'].includes(order.crm.state)" class="next alert">
             {{ order.crm.state === 'choice' ? 'RetailCRM: выбрать клиента' : 'Не передан в RetailCRM' }}</span>
           <span v-if="order.notices?.some(n => n.state === 'failed')" class="next alert">Письмо не отправлено</span>

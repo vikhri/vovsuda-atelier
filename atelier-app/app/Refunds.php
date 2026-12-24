@@ -74,7 +74,8 @@ final class Refunds
                 Orders::reject('withheld', 'ЮKassa не возвращает и не оставляет по платежу меньше 1 ₽. Измените удержание');
             }
             if ($amount > 0) {
-                $parts[] = ['payment_uuid' => $payment['uuid'], 'amount' => $amount];
+                $parts[] = ['payment_uuid' => $payment['uuid'], 'amount' => $amount,
+                    'receipt' => Receipts::refund($order, $payment['uuid'], $amount)];
             }
             $left -= $amount;
         }
@@ -131,7 +132,8 @@ final class Refunds
             $searching = false;
             DB::table('refunds')->where('uuid', $uuid)->update(['attempted_at' => now()]);
             return self::apply($uuid, $payment, $found
-                ?? Yookassa::refund($uuid, $payment, $refund->amount, "Ателье, возврат по платежу $refund->payment_uuid"));
+                ?? Yookassa::refund($uuid, $payment, $refund->amount, "Ателье, возврат по платежу $refund->payment_uuid",
+                    $refund->receipt ? json_decode($refund->receipt, true) : null));
         } catch (YookassaError $e) {
             Log::warning('ЮKassa: '.$e->getMessage());
             // Окончателен только отказ в создании. Если не удалось найти или прочитать возврат, он мог уже пройти.
@@ -170,6 +172,7 @@ final class Refunds
             ]);
             if ($state === 'succeeded') {
                 CrmSync::refund($order, $uuid);
+                Receipts::refunded($order, $refund, $answer);
                 Notices::refund($order);
             }
             return $state;
