@@ -1,26 +1,19 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import logo from '../img/logo.png'
 import knit from '../img/knit.jpg'
 import SiteIcon from './SiteIcon.vue'
 import { buyers, catalog, CHAT, drawer, EMAIL, menu, PHONE, SITE, TEL, tools } from './links'
 
-/** Шапка текущего vovsuda.com. Без счётчиков и скриптов магазина: все ссылки просто ведут на сайт. */
+/**
+ * Шапка текущего vovsuda.com. Все ссылки просто ведут на сайт, счётчиков и скриптов магазина нет.
+ * Чего ателье само не умеет, здесь нет: поиск по каталогу и «Заказать звонок» остались на сайте.
+ */
 const goods = ref(false)
-const searching = ref(false)
 const root = ref<HTMLElement>()
-const field = ref<HTMLInputElement>()
 const side = ref<HTMLDialogElement>()
-async function search() {
-  searching.value = true
-  await nextTick()
-  field.value?.focus()
-}
 const outside = (event: Event) => { if (!root.value?.contains(event.target as Node)) goods.value = false }
-function escape(event: KeyboardEvent) {
-  if (event.key !== 'Escape') return
-  goods.value = searching.value = false
-}
+const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') goods.value = false }
 onMounted(() => { document.addEventListener('click', outside); document.addEventListener('keydown', escape) })
 onBeforeUnmount(() => { document.removeEventListener('click', outside); document.removeEventListener('keydown', escape) })
 </script>
@@ -40,7 +33,6 @@ onBeforeUnmount(() => { document.removeEventListener('click', outside); document
         <a :href="TEL">{{ PHONE }}<SiteIcon name="down" /></a>
         <div class="sh-contacts">
           <a class="sh-strong" :href="TEL">{{ PHONE }}</a>
-          <a class="sh-call" :href="SITE + '/contacts/'">Заказать звонок</a>
           <hr>
           <small>E-mail</small><a :href="'mailto:' + EMAIL">{{ EMAIL }}</a>
           <small>Адрес</small><span>г. Москва, пер. Семеновский, 19 (3 этаж)</span>
@@ -56,22 +48,15 @@ onBeforeUnmount(() => { document.removeEventListener('click', outside); document
       <a class="sh-logo" :href="SITE + '/'"><img :src="logo" alt="VOVSUDA" width="1300" height="263"></a>
       <button type="button" class="sh-catalog" :aria-expanded="goods" aria-controls="sh-goods" @click="goods = !goods">
         <SiteIcon :name="goods ? 'close' : 'dots'" />Каталог</button>
-      <form class="sh-search" :class="{ open: searching }" :action="SITE + '/catalog/'" role="search">
-        <input ref="field" name="q" type="text" maxlength="50" placeholder="Поиск по каталогу" aria-label="Поиск по каталогу" autocomplete="off" required>
-        <input type="hidden" name="type" value="catalog">
-        <button aria-label="Найти"><SiteIcon name="search" /></button>
-        <button type="button" class="sh-search-close" aria-label="Закрыть поиск" @click="searching = false"><SiteIcon name="close" /></button>
-      </form>
       <div class="sh-tools">
         <a class="sh-narrow" :href="TEL" aria-label="Позвонить"><SiteIcon name="phone" /></a>
-        <button type="button" class="sh-narrow" aria-label="Поиск" @click="search"><SiteIcon name="search" /></button>
         <a v-for="tool in tools" :key="tool.url" :href="SITE + tool.url" :class="'sh-' + tool.icon">
           <SiteIcon :name="tool.icon" /><span>{{ tool.title }}</span></a>
       </div>
     </div>
     <div v-show="goods" id="sh-goods" class="sh-goods">
       <nav aria-label="Каталог"><a v-for="[title, url] in catalog" :key="url" :href="SITE + url">{{ title }}</a></nav>
-      <a class="sh-card" :href="SITE + '/catalog/'"><img :src="knit" alt="" loading="lazy"><small>Повод</small><span>На свидание</span></a>
+      <a class="sh-card" :href="SITE + '/catalog/vse-tovary/filter/povody-is-свидание/apply/'"><img :src="knit" alt="" loading="lazy"><small>Повод</small><span>На свидание</span></a>
     </div>
     <dialog ref="side" class="sh-side" aria-label="Меню сайта" @click="$event.target === side && side?.close()">
       <div>

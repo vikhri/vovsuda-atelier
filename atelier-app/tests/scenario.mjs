@@ -425,7 +425,9 @@ try {
   await guest.goto(base + '/?utm_source=test-ads&utm_campaign=spring')
   await guest.getByRole('heading', { name: /Сошьём и.подгоним по.вашей фигуре/ }).waitFor()
   assert.equal(await guest.getByRole('banner').getByRole('link', { name: 'VOVSUDA' }).getAttribute('href'), 'https://vovsuda.com/')
-  assert.equal(await guest.locator('form[role=search]').getAttribute('action'), 'https://vovsuda.com/catalog/')
+  // Чего ателье не умеет само, на странице нет: ни форм, ни полей, ни поиска, подписки и «Заказать звонок».
+  assert.equal(await guest.locator('form, input').count(), 0)
+  assert.equal(await guest.getByText(/Поиск|Подписаться|Заказать звонок/).count(), 0)
   assert.equal(await guest.getByRole('link', { name: 'Мои заказы' }).getAttribute('href'), '/atelier/kabinet')
   await guest.getByRole('button', { name: 'Меню' }).click()
   const side = guest.getByRole('dialog', { name: 'Меню сайта' })

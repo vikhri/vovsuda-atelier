@@ -6,7 +6,7 @@ import telegram from '../img/telegram.svg'
 import SiteIcon from './SiteIcon.vue'
 import { buyers, EMAIL, PHONE, SITE, TEL } from './links'
 
-/** Подвал текущего vovsuda.com. Подписка оформляется на сайте: почту отсюда магазину не передаём. */
+/** Подвал текущего vovsuda.com, без подписки: она работает только на сайте. */
 const legal = [
   ['Политика обработки персональных данных', '/politika-obrabotki-personalnykh-danny.php'],
   ['Пользовательское соглашение', '/polzovatelskoe-soglashenie.php'],
@@ -43,11 +43,6 @@ onBeforeUnmount(() => media.removeEventListener('change', resized))
         <summary v-else>{{ column.title }}<SiteIcon name="down" /></summary>
         <a v-for="[title, url] in column.links" :key="url" :class="{ 'sf-gap': url === '/personal/' }" :href="SITE + url">{{ title }}</a>
       </component>
-      <div class="sf-col sf-news">
-        <b>Связаться с нами</b>
-        <small>Подписаться на новости и акции</small>
-        <a :href="SITE + '/personal/subscribe/'" aria-label="Подписаться на новости и акции">Ваш e-mail<SiteIcon name="arrow" /></a>
-      </div>
     </div>
     <div class="sf-bottom">
       <span>© {{ new Date().getFullYear() }} VOVSUDA</span>

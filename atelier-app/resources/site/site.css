@@ -3,7 +3,6 @@
 .sh a,.sf a { text-decoration:none; color:inherit }
 .sh button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer }
 .si { display:block; flex:none; fill:currentColor }
-.si-arrow { fill:none; stroke:currentColor }
 
 /* Содержимое не шире 1464 px, как на сайте. */
 .sh { --side:max(32px,calc((100% - 1464px) / 2)) }
@@ -26,21 +25,15 @@
 .sh-contacts small { font-size:13px; line-height:18px; color:#8d8d8d; margin:12px 0 4px }
 .sh-contacts hr { width:100%; margin:24px 0 12px; border:0; border-top:1px solid #ebebee }
 .sh-strong { font-weight:500 }
-.sh .sh-call { margin-top:24px; width:100%; line-height:36px; text-align:center; font-weight:500; color:#fff; background:#6c655c }
-.sh .sh-call:hover,.sh .sh-catalog:hover { color:#fff; background:#5a544c }
+.sh .sh-catalog:hover { color:#fff; background:#5a544c }
 .sh-tg { margin-top:24px; height:24px }
 .sh-main { height:88px; padding:0 var(--side); display:flex; align-items:center; position:relative }
 .sh-logo { flex:none; width:215px; margin:0 64px 0 0 }
 .sh-logo img { display:block; width:215px; height:auto }
 .sh-main .sh-catalog { flex:none; width:278px; height:44px; margin-right:16px; display:flex; align-items:center; justify-content:center; gap:13px; font-size:14px; font-weight:500; color:#fff; background:#6c655c; transition:background-color .15s }
 .sh .sh-catalog .si,.sh .sh-catalog:hover .si { color:#fff }
-.sh-search { flex:1; min-width:0; height:44px; display:flex; border:1px solid #d7d8da; background:#fff }
-.sh-search input[name=q] { flex:1; min-width:0; border:0; background:none; padding:0 0 0 16px; font:15px/22px var(--font); color:#222228 }
-.sh-search input::placeholder { color:#777779; opacity:1 }
-.sh-search button { width:50px; display:grid; place-items:center; position:relative }
-.sh-search button::before { content:''; position:absolute; left:0; top:11px; height:20px; border-left:1px solid #d7d8da }
-.sh-search .sh-search-close,.sh-tools .sh-narrow,.sh-burger { display:none }
-.sh-tools { flex:none; display:flex; gap:32px; margin-left:32px }
+.sh-tools .sh-narrow,.sh-burger { display:none }
+.sh-tools { flex:none; display:flex; gap:32px; margin-left:auto }
 .sh-tools a { display:grid; justify-items:center; align-content:center; font-size:13px; line-height:19px }
 .sh-tools .si { height:20px }
 .sh .sh-compare .si { color:#000 }
@@ -75,7 +68,7 @@
 }
 @media (max-width:991px) {
   .sh { top:0; height:61px }
-  .sh-top,.sh-main > .sh-catalog,.sh-goods,.sh-search { display:none }
+  .sh-top,.sh-main > .sh-catalog,.sh-goods { display:none }
   .sh-main { height:60px; padding:0 24px }
   .sh-burger { display:grid; place-items:center; flex:none; width:56px; height:52px; margin:0 12px 0 -20px }
   .sh-burger .si { width:16px }
@@ -83,9 +76,7 @@
   .sh-logo img { width:119px }
   .sh-tools { margin:0 }
   .sh-tools .sh-narrow { display:grid; align-items:center; justify-items:center }
-  .sh-tools a,.sh-tools button { min-width:20px; height:44px }
-  .sh-search.open { display:flex; position:absolute; z-index:2; inset:8px 12px; background:#fff }
-  .sh-search .sh-search-close { display:grid }
+  .sh-tools a { min-width:20px; height:44px }
 }
 @media (max-width:767px) {
   .sh-main { padding:0 16px }
@@ -108,18 +99,11 @@
 .sf-col { display:grid; justify-items:start; gap:13px; padding-right:20px }
 .sf-head { margin-bottom:8px }
 .sf-gap { margin-top:8px }
-.sf-news { padding:0; justify-items:stretch; gap:0 }
-.sf-news b { font-weight:400 }
-.sf-news small { margin:20px 0 12px; font-size:13px; line-height:18px; color:#8d8d8d }
-.sf .sf-news a { display:flex; align-items:center; justify-content:space-between; height:44px; padding:0 16px; border:1px solid #d7d8da; background:#fff; color:#777779; font-size:15px }
-.sf-news .si { color:#8d8d8d }
-.sf .sf-news a:hover { opacity:1 }
 .sf-bottom { margin:0 max(32px,calc((100% - 1464px) / 2)); padding:48px 0; border-top:1px solid #ebebee; display:flex; flex-wrap:wrap; gap:7px 32px; line-height:18px }
 .sf-bottom span { margin-right:auto; color:#8d8d8d }
 
 @media (max-width:991px) {
   .sf-main { padding:40px 24px; grid-template-columns:repeat(3,1fr) }
-  .sf-news { grid-column:1/-1; margin-top:40px }
   .sf-bottom { margin:0 24px; padding:40px 0 }
 }
 @media (max-width:767px) {
@@ -129,9 +113,6 @@
   .sf-col summary { width:100%; display:flex; justify-content:space-between; align-items:center; cursor:pointer; list-style:none }
   .sf-col[open] summary .si { transform:rotate(180deg) }
   .sf-col a { display:block; margin-top:13px }
-  .sf-news { margin:0; padding-bottom:32px }
-  .sf-news b,.sf-news small { display:block }
-  .sf-news small { margin:12px 0 }
   .sf-col .si-down { color:#fff }
   .sf-bottom { margin:0 16px; border-top:0 }
   .sf-bottom span { width:100% }
