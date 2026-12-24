@@ -1,5 +1,6 @@
 <?php
 
+use App\BillingController;
 use App\ClientController;
 use App\ClientSession;
 use App\CrmController;
@@ -49,6 +50,10 @@ Route::prefix('atelier')->group(function () {
         Route::middleware(ClientSession::class)->group(function () {
             Route::get('/', [ClientController::class, 'index']);
             Route::post('orders/{id}/meetings/{meeting}', [ClientController::class, 'meeting'])->whereNumber(['id', 'meeting']);
+            Route::middleware('throttle:atelier-pay')->group(function () {
+                Route::post('orders/{id}/pay', [BillingController::class, 'pay'])->whereNumber('id');
+                Route::post('orders/{id}/check', [BillingController::class, 'check'])->whereNumber('id');
+            });
         });
     });
 
@@ -60,7 +65,11 @@ Route::prefix('atelier')->group(function () {
         Route::get('/', [OrderController::class, 'index']);
         Route::post('orders', [OrderController::class, 'store']);
         Route::post('orders/{id}/email', [OrderController::class, 'email'])->whereNumber('id');
-        Route::post('orders/{id}/payments', [OrderController::class, 'payment'])->whereNumber('id');
+        Route::post('orders/{id}/invoices', [BillingController::class, 'invoice'])->whereNumber('id');
+        Route::post('orders/{id}/invoices/{invoice}/revoke', [BillingController::class, 'revoke'])->whereNumber(['id', 'invoice']);
+        Route::post('orders/{id}/price', [BillingController::class, 'price'])->whereNumber('id');
+        Route::post('orders/{id}/cancel', [BillingController::class, 'cancel'])->whereNumber('id');
+        Route::post('orders/{id}/restore', [BillingController::class, 'restore'])->whereNumber('id');
         Route::post('orders/{id}/crm/retry', [CrmController::class, 'retry'])->whereNumber('id');
         Route::post('orders/{id}/crm/customer', [CrmController::class, 'customer'])->whereNumber('id');
         Route::post('notices/{id}/retry', [NoticeController::class, 'retry'])->whereNumber('id');

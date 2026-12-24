@@ -82,3 +82,10 @@ h2 { font-weight:400; font-size:24px; margin:8px 0 }
 .order { border-top:1px solid #c9c3bc; padding:14px 0 6px; overflow-wrap:anywhere }
 .order:last-of-type { border-bottom:1px solid #c9c3bc }
 .order > .row { padding:3px 0 }
+h3 { font-weight:500; font-size:17px; margin:0 }
+.invoice form,.billing form { grid-template-columns:1fr }
+.invoice .text,.terms p { white-space:pre-line; margin:0; font-size:15px }
+.terms,.terms:last-child { border:0; padding:4px 0 }
+.terms summary { padding:4px 0 }
+.billing [role=alert],.invoice [role=alert] { grid-row:auto }
+b.alert { color:#93391f }

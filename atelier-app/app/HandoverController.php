@@ -35,6 +35,9 @@ class HandoverController
             if ($needsReady && !Orders::ready($order, Orders::meetings($id))) {
                 Orders::reject('mark', 'Нужна стадия «Готово к выдаче», без открытой примерки и незаписанного итога');
             }
+            if ($needsReady && !Billing::settled($order)) {
+                Orders::reject('mark', 'Ждём оплату: изделие отдаём после полной оплаты');
+            }
             DB::table('orders')->where('id', $id)->update([$field => $to]);
             $change = self::record($id, $field, $from, $to, $user->id);
             if ($field === 'handover_state') {
@@ -89,7 +92,15 @@ class HandoverController
             if (Handover::frozen($order)) {
                 Orders::reject('method', 'Способ меняется только до выдачи');
             }
-            DB::table('orders')->where('id', $id)->update(['handover_method' => $method]);
+            $fields = ['handover_method' => $method];
+            if ($method === 'pickup' && $order->delivery_price > 0) {
+                if (Billing::open($id)?->delivery) {
+                    Orders::reject('method', 'Сначала отзовите счёт с доставкой');
+                }
+                // Неоплаченная доставка больше не нужна, оплаченная остаётся до возврата.
+                $fields['delivery_price'] = max(0, Billing::paid($id) - $order->price);
+            }
+            DB::table('orders')->where('id', $id)->update($fields);
             self::record($id, 'handover_method', $order->handover_method, $method, $request->user()->id);
         });
         return redirect('/atelier');

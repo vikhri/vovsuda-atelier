@@ -24,11 +24,12 @@ final class Notices
         'proposed' => 'Предложено время примерки', 'moved' => 'Новое время примерки',
         'confirmed' => 'Примерка подтверждена', 'reminder' => 'Напоминание о примерке',
         'ready' => 'Заказ готов', 'unready' => 'Нужна доработка', 'sent' => 'Передан в доставку',
-        'reschedule' => 'Команде: просят перенос',
+        'invoice' => 'Выставлен счёт', 'reschedule' => 'Команде: просят перенос',
     ];
     /** Минуты на исправление ошибочной отметки до письма. */
     private const STATUS_DELAY = 10;
     private const MEETING_DELAY = 2;
+    private const INVOICE_DELAY = 2;
     /** Минуты до следующей попытки, дальше — раз в час, всего не больше ATTEMPTS. */
     private const BACKOFF = [1, 5, 15, 60];
     private const ATTEMPTS = 10;
@@ -59,6 +60,12 @@ final class Notices
     public static function meeting(int $order, int $meeting): void
     {
         self::add('meeting:'.$meeting, $order, null, self::MEETING_DELAY);
+    }
+
+    /** Выставлен счёт. Отозванный или оплаченный до отправки письма не даёт. */
+    public static function invoice(int $order, int $invoice): void
+    {
+        self::add('invoice:'.$invoice, $order, null, self::INVOICE_DELAY);
     }
 
     /** Клиентка попросила перенос в кабинете: письмо администраторам. */
@@ -191,9 +198,12 @@ final class Notices
         $past = fn () => DB::table('notices')->where('key', $notice->key)->where('id', '<', $notice->id)
             ->whereIn('state', ['sent', 'skipped'])->whereNotNull('value')->orderByDesc('id');
         $meeting = in_array($topic, ['meeting', 'reminder', 'team'], true) ? DB::table('order_meetings')->find($id) : null;
+        $invoice = $topic === 'invoice' ? DB::table('invoices')->find($id) : null;
         $value = $text = $wish = null;
         // Повторяют старое письмо, а о том же уже есть новая запись: напишет она.
-        $stale = DB::table('notices')->where('key', $notice->key)->where('id', '>', $notice->id)->exists();
+        $stale = DB::table('notices')->where('key', $notice->key)->where('id', '>', $notice->id)->exists()
+            // Заказ отменён: о примерках больше не пишем.
+            || ($meeting && $order?->cancelled_at !== null);
 
         switch ($stale ? null : $topic) {
             case 'request':
@@ -226,6 +236,9 @@ final class Notices
                 $value = substr($meeting->starts_at, 0, 16);
                 $same = $notice->key === 'reminder:'.$meeting->id.':'.$value;
                 $text = $same && $meeting->status === 'confirmed' && !self::passed($meeting) ? 'reminder' : null;
+                break;
+            case 'invoice':
+                $text = $invoice->state === 'open' ? 'invoice' : null;
                 break;
             case 'team':
                 $change = DB::table('order_meeting_changes')->where('meeting_id', $meeting->id)->orderByDesc('id')->first();
@@ -261,6 +274,7 @@ final class Notices
         return ['to' => $allowed, 'mail' => match ($text) {
             'request' => NoticeTexts::request((int) $id),
             'order', 'ready', 'unready', 'sent' => NoticeTexts::{$text}($order),
+            'invoice' => NoticeTexts::invoice($order, $invoice),
             'reschedule' => NoticeTexts::reschedule($order, $meeting, $wish),
             default => NoticeTexts::{$text}($order, $meeting),
         }] + $letter;

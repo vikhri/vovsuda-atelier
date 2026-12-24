@@ -48,6 +48,18 @@ counts() {
 webroot() { local w; w=$(envval ATELIER_WEBROOT); [[ -d $w ]] || die "нет веб-корня ATELIER_WEBROOT=$w"; printf '%s' "$w"; }
 site() { envval APP_URL; }
 
+# Уведомления ЮKassa приходят без пароля стенда: открыт только POST на один адрес. Приложение их содержимому
+# не верит и спрашивает саму ЮKassa. THE_REQUEST не меняется при внутренней переадресации на index.php.
+allow_notify() {
+    local w; w=$(webroot)
+    grep -q 'atelier/yookassa' "$w/.htaccess" && return
+    head -n1 "$w/.htaccess" | grep -q '^# Закрытый стенд' || die "в $w чужой .htaccess"
+    sed -e '1,6s|^Require valid-user$|<RequireAny>\nRequire valid-user\nRequire expr "%{THE_REQUEST} =~ m#^POST /atelier/yookassa HTTP/#"\n</RequireAny>|' \
+        "$w/.htaccess" > "$w/.htaccess.new"
+    grep -q 'atelier/yookassa' "$w/.htaccess.new" || { rm -f "$w/.htaccess.new"; die "не нашёл Require valid-user в $w/.htaccess"; }
+    chmod 644 "$w/.htaccess.new" && mv -f "$w/.htaccess.new" "$w/.htaccess"
+}
+
 link_webroot() { # заглушка, .htaccess и ссылка на сборку в <webroot>/atelier
     local w; w=$(webroot)
     mkdir -p "$w/atelier"; chmod 755 "$w/atelier"
@@ -96,6 +108,7 @@ init)
         fi
     } > "$w/.htaccess"
     chmod 644 "$w/.htaccess"
+    allow_notify
     if [[ -n $shop ]]; then # вместо ядра Битрикса — заглушки, по которым видно, куда ушёл запрос
         mkdir -p "$w/bitrix"
         printf '<?php\nhttp_response_code(404);\nheader("Content-Type: text/plain");\necho "bitrix-urlrewrite-stub\\n";\n' > "$w/bitrix/urlrewrite.php"
@@ -125,6 +138,7 @@ release)
     "$php" "$dir/artisan" migrate --force
     ln -sfn "releases/$id" "$root/current.new" && mv -Tf "$root/current.new" "$root/current"
     link_webroot
+    allow_notify
     # PHP помнит прежний путь current до realpath_cache_ttl (120 с). Ждём, пока вход отдаёт сборку нового релиза.
     asset=$(grep -o '"file": *"assets/app-[^"]*\.js"' "$dir/public/atelier/build/manifest.json" | grep -o 'app-[^"]*\.js' | head -n1)
     for _ in $(seq 1 36); do
@@ -227,8 +241,12 @@ check)
     }
     echo "== стенд $base"
     expect "/atelier/login без Basic Auth" 401 "$(code "$base/atelier/login")"
+    # Без пароля открыт только POST уведомлений ЮKassa.
+    expect "POST /atelier/yookassa без Basic Auth" 200 "$(code -X POST -H 'Content-Type: application/json' -d '{}' "$base/atelier/yookassa")"
+    expect "GET /atelier/yookassa без Basic Auth" 401 "$(code "$base/atelier/yookassa")"
+    expect "POST /atelier/login без Basic Auth" 401 "$(code -X POST -d 'x=1' "$base/atelier/login")"
     expect "http://…/atelier/login" 301 "$(code "${base/https:/http:}/atelier/login")"
-    for spec in /atelier:301 /atelier/:302 /atelier/login:200 /atelier/zayavka:200 /atelier/kabinet:302 /atelier/kabinet/vhod:200 /atelier/up:200 /atelier/nope:404 \
+    for spec in /atelier:301 /atelier/:302 /atelier/login:200 /atelier/zayavka:200 /atelier/kabinet:302 /atelier/kabinet/vhod:200 /atelier/oplata:200 /atelier/up:200 /atelier/nope:404 \
         /atelier/build/manifest.json:404 /atelier/index.php:404 /atelier/../composer.json:403 /catalog/:404 /:403; do
         expect "${spec%:*}" "${spec##*:}" "$(code "${auth[@]}" "$base${spec%:*}")"
     done

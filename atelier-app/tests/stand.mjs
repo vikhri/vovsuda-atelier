@@ -1,4 +1,4 @@
-// Дымовая проверка закрытого стенда в браузере: Basic Auth, вход обеих ролей, заказ и платёж,
+// Дымовая проверка закрытого стенда в браузере: Basic Auth, вход обеих ролей, заказ и счёт (без оплаты),
 // выдача мастеру без финансов, раздел «Сотрудники» только у администратора, заявка с формы с файлом,
 // страница входа в кабинет клиентки (без отправки письма), cookie, выход.
 // Создаёт один синтетический заказ и одну заявку.
@@ -53,17 +53,17 @@ try {
   await admin.getByText('+ Новый заказ').click()
   for (const [field, value] of Object.entries({
     'Имя и фамилия': 'Тест Стендова', 'Телефон': '+70000000000', 'Изделие': garment,
-    'Дата выдачи': '2031-05-14', 'Стоимость': '13000', 'Плановая предоплата': '2000',
+    'Дата выдачи': '2031-05-14', 'Стоимость': '13000', 'Первый этап': '2000',
+    'Почта клиентки': 'stand-check@example.test',
   })) await admin.getByLabel(field).fill(value)
   await admin.getByLabel('Вид услуги').selectOption('pattern')
   await admin.getByText('Создать заказ').click()
   await admin.getByText(garment).click()
   const card = admin.locator('details[open]')
-  await card.getByLabel('Получено').fill('2000')
-  await card.getByText('Записать платёж').click()
-  await admin.waitForFunction(() => document.querySelector('details[open] input[inputmode=decimal]')?.value === '')
+  await card.getByRole('button', { name: /Выставить счёт: этап 1/ }).click()
+  await card.getByText('Ждём оплату в кабинете клиентки').waitFor()
   const order = (await queue(admin)).find(o => o.garment === garment)
-  assert.deepEqual([order.balance, order.payments.length], [1100000, 1])
+  assert.deepEqual([order.billing.balance, order.billing.invoice.kind, order.billing.invoice.amount], [1300000, 'stage1', 200000])
 
   // Заявка с формы гостем (за Basic Auth стенда): файл, подтверждение, заявка и вложение у администратора.
   const guestContext = await browser.newContext({ httpCredentials: { username, password }, viewport: { width: 360, height: 800 } })
@@ -103,8 +103,8 @@ try {
   await master.getByText(garment, { exact: true }).click()
   const html = await (await master.request.get(base)).text()
   assert(html.includes(mark) && !/price|deposit|payments|balance/.test(html))
-  assert.equal((await master.request.post(base + '/orders/' + order.id + '/payments', {
-    data: { uuid: randomUUID(), amount: '1' }, maxRedirects: 0, headers: { Accept: 'application/json' },
+  assert.equal((await master.request.post(base + '/orders/' + order.id + '/invoices', {
+    data: { kind: 'stage1', work: 1, delivery: '0' }, maxRedirects: 0, headers: { Accept: 'application/json' },
   })).status(), 419)
 
   // Сотрудники: раздел есть у администратора, мастеру закрыт и в интерфейсе, и при прямом запросе.
@@ -118,7 +118,7 @@ try {
   await master.getByText('Выйти').click()
   await master.waitForURL(base + '/login')
   assert.equal((await master.request.get(base + '/', { maxRedirects: 0 })).status(), 302)
-  console.log('OK stand: basic auth, admin and master login, order and payment, master without finance, staff section admin only, request form with file, client cabinet login page, cookies, logout:', garment)
+  console.log('OK stand: basic auth, admin and master login, order and invoice, master without finance, staff section admin only, request form with file, client cabinet login page, cookies, logout:', garment)
 } catch (error) {
   for (const [i, page] of browser.contexts().flatMap(c => c.pages()).entries()) {
     await page.screenshot({ path: `stand-failure-${i}.png` }).catch(() => {})

@@ -37,10 +37,16 @@ final class Orders
         return null;
     }
 
-    /** Изделие можно выдать или передать в доставку. */
+    /** Работа по заказу закончена: изделие отдано или заказ отменён. Стадия, примерки и цена закрыты. */
+    public static function closed(object $order): bool
+    {
+        return Handover::frozen($order) || $order->cancelled_at !== null;
+    }
+
+    /** Изделие готово к выдаче. Вещь по отменённому заказу отдаём в любой стадии. Оплату проверяет Billing::settled. */
     public static function ready(object $order, iterable $meetings): bool
     {
-        return $order->stage === 'ready' && !self::pending($meetings);
+        return $order->cancelled_at !== null || ($order->stage === 'ready' && !self::pending($meetings));
     }
 
     public static function meetings(int $id): iterable

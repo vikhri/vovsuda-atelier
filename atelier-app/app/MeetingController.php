@@ -45,8 +45,8 @@ class MeetingController
             if ($pending && $pending->status === 'proposed' && $pending->starts_at === $at) {
                 return; // Повтор того же предложения не создаёт встречу.
             }
-            if (Handover::frozen($order)) {
-                Orders::reject('starts_at', 'Изделие уже выдано');
+            if (Orders::closed($order)) {
+                Orders::reject('starts_at', 'Заказ закрыт: изделие выдано или заказ отменён');
             }
             if ($pending) {
                 Orders::reject('starts_at', 'Сначала закройте текущую примерку и запишите итог');
@@ -91,8 +91,8 @@ class MeetingController
             if ($row->status === $to && ($at === null || $row->starts_at === $at)) {
                 return; // Повтор того же действия не создаёт запись.
             }
-            if (Handover::frozen($order)) {
-                Orders::reject('action', 'Изделие уже выдано');
+            if (Orders::closed($order)) {
+                Orders::reject('action', 'Заказ закрыт: изделие выдано или заказ отменён');
             }
             if ($row->status !== $from || !in_array($row->status, $allowed, true)) {
                 Orders::reject('action', 'Встреча уже изменена, обновите страницу');
@@ -128,8 +128,8 @@ class MeetingController
             if ($row->status !== 'held') {
                 Orders::reject('outcome', 'Сначала отметьте, что примерка состоялась');
             }
-            if (Handover::frozen($order)) {
-                Orders::reject('outcome', 'Изделие уже выдано');
+            if (Orders::closed($order)) {
+                Orders::reject('outcome', 'Заказ закрыт: изделие выдано или заказ отменён');
             }
             if (!in_array($data['decision'], Fittings::decisions($order->service, $order->stage), true)) {
                 Orders::reject('decision', 'Из текущей стадии такой переход не согласован');

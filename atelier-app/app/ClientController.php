@@ -34,6 +34,7 @@ class ClientController
         'issued' => 'Выдано',
         'sent' => 'Передано в доставку',
         'delivered' => 'Доставлено',
+        'cancelled' => 'Отменён',
     ];
 
     /** Действия клиентки со встречей. */
@@ -112,11 +113,12 @@ class ClientController
         return redirect('/atelier/kabinet/vhod');
     }
 
-    /** Публичный статус: выдача, затем готовность, ожидание вещи в ремонт, иначе «В работе». */
+    /** Публичный статус: выдача, затем отмена, готовность, ожидание вещи в ремонт, иначе «В работе». */
     public static function status(object $order): string
     {
         return match (true) {
             $order->handover_state !== null => $order->handover_state,
+            $order->cancelled_at !== null => 'cancelled',
             $order->stage === 'ready' => 'ready',
             $order->inbound_state === 'waiting' => 'waiting',
             default => 'work',
@@ -127,8 +129,8 @@ class ClientController
     {
         $email = $request->session()->get(self::SESSION);
         $orders = DB::table('orders')->where('email', $email)->orderByDesc('id')
-            ->get(['id', 'garment', 'service', 'stage', 'due', 'price', 'deposit',
-                'handover_method', 'handover_state', 'inbound_state', 'created_at']);
+            ->get(['id', 'garment', 'service', 'stage', 'due', 'price', 'deposit', 'delivery_price',
+                'handover_method', 'handover_state', 'inbound_state', 'cancelled_at', 'created_at']);
         $ids = $orders->pluck('id');
         $payments = DB::table('payments')->whereIn('order_id', $ids)->orderBy('created_at')
             ->get(['order_id', 'amount', 'created_at'])->groupBy('order_id');
@@ -138,10 +140,11 @@ class ClientController
         $wishes = DB::table('order_meeting_changes')->whereIn('meeting_id', $meetings->flatten()->pluck('id'))
             ->where('to_status', 'reschedule')->orderBy('id')->get(['meeting_id', 'note'])->keyBy('meeting_id');
 
+        $calc = Billing::load($orders);
         return Inertia::render('Cabinet', [
             'email' => $email,
-            'orders' => $orders->map(function ($order) use ($payments, $meetings, $wishes) {
-                $frozen = Handover::frozen($order);
+            'orders' => $orders->map(function ($order) use ($payments, $meetings, $wishes, $calc) {
+                $frozen = Orders::closed($order);
                 $paid = $payments->get($order->id, collect());
                 $number = 0;
                 return [
@@ -149,7 +152,8 @@ class ClientController
                     'status' => self::status($order), 'due' => $order->due,
                     'handover_method' => $order->handover_method,
                     'price' => $order->price, 'deposit' => $order->deposit,
-                    'paid' => $paid->sum('amount'), 'balance' => $order->price - $paid->sum('amount'),
+                    'paid' => $paid->sum('amount'), 'balance' => Billing::balance($order, (int) $paid->sum('amount')),
+                    ...Billing::clientView($order, $calc($order->id)),
                     'payments' => $paid->map(fn ($p) => ['amount' => $p->amount, 'created_at' => $p->created_at])->values(),
                     'meetings' => $meetings->get($order->id, collect())->map(fn ($m) => [
                         'id' => $m->id, 'status' => $m->status, 'starts_at' => $m->starts_at,
@@ -164,6 +168,7 @@ class ClientController
             'statuses' => self::PUBLIC,
             'meetingStatuses' => Fittings::STATUSES,
             'methods' => Handover::METHODS,
+            'online' => Yookassa::enabled(),
             'stand' => app()->environment('staging'),
         ]);
     }
