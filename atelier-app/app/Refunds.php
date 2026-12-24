@@ -25,7 +25,8 @@ final class Refunds
             ->groupBy('payment_uuid')->selectRaw('payment_uuid, sum(refunds.amount) as total')->pluck('total', 'payment_uuid');
 
         return DB::table('payments')->where('order_id', $order)->whereNotNull('yookassa_id')
-            ->orderByDesc('created_at')->orderByDesc('uuid')->get()
+            // Время хранится до секунды, а счета открываются строго по одному.
+            ->orderByDesc('invoice_id')->get()
             ->map(fn ($p) => ['uuid' => $p->uuid, 'left' => $p->amount - (int) $taken->get($p->uuid, 0)])
             ->filter(fn ($p) => $p['left'] > 0)->values()->all();
     }
