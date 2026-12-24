@@ -453,6 +453,8 @@ try {
   await guest.waitForURL(base + '/zayavka?**')
   assert(await guest.getByRole('radio', { name: /Разработка и пошив новой модели/ }).isChecked())
   const wanted = 'Заявочное платье ' + randomUUID().slice(0, 8)
+  // Почта своя в каждом прогоне: журнал писем от прошлого прогона остаётся.
+  const veraMail = 'vera-' + randomUUID().slice(0, 8) + '@example.test'
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
   const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')
   // Пустая форма: ошибки у своих полей, фокус на первом.
@@ -524,7 +526,7 @@ try {
     [wanted, 'custom', 'new', 'telegram', '2031-06-01', { source: 'test-ads', campaign: 'spring' }])
   assert.deepEqual(sent.files.map(f => [f.name, f.image]), [['эскиз.png', true], ['мерки.pdf', false]])
   assert(sent.consent_pd_at && sent.consent_pd_version && sent.consent_marketing_at === null)
-  assert.equal(sent.email, 'vera.zayavkina@example.test')
+  assert.equal(sent.email, veraMail)
   assert.equal(requests.filter(r => r.garment === direct).length, 1)
   assert(!requests.some(r => r.garment.startsWith(direct + ' ')))
   const directRequest = requests.find(r => r.garment === direct)
@@ -560,11 +562,11 @@ try {
   assert(!requests.some(r => r.id === requestId))
   const made = (await queue(master)).find(o => o.garment === wanted)
   assert.deepEqual([made.attachments.length, made.reference, made.service], [2, 'https://example.test/look', 'custom'])
-  assert.equal((await byId(admin, made.id)).email, 'vera.zayavkina@example.test')
+  assert.equal((await byId(admin, made.id)).email, veraMail)
   assert.equal((await master.request.get(base + made.attachments[0].url.slice('/atelier'.length))).status(), 200)
   // Клиент видит снимок из своей заявки. Если заказ передали на другую почту, прежнее вложение не открывается.
   const vera = await fresh()
-  await signIn(vera, 'vera.zayavkina@example.test')
+  await signIn(vera, veraMail)
   const snap = '/kabinet/orders/' + made.id + '/photo'
   const photo = await vera.request.get(base + snap)
   assert.deepEqual([photo.status(), photo.headers()['content-type'], photo.headers()['x-content-type-options']], [200, 'image/png', 'nosniff'])
@@ -574,7 +576,7 @@ try {
   assert.equal((await vera.request.get(base + snap)).status(), 404)
   assert.equal((await payer.request.get(base + snap)).status(), 404)
   assert.equal((await cabinet(payer)).orders.find(o => o.id === made.id).photo, null)
-  assert.equal(await post(admin, '/orders/' + made.id + '/email', { email: 'vera.zayavkina@example.test' }), 302)
+  assert.equal(await post(admin, '/orders/' + made.id + '/email', { email: veraMail }), 302)
   await vera.context().close()
   assert.equal(await post(admin, '/orders', { customer: 'Т', phone: '+70000000000', garment: 'Дубль', service: 'repair',
     due: '2031-06-01', price: '1', deposit: '0', request_id: requestId }), 422)
@@ -1211,7 +1213,7 @@ try {
     const journal = async order => (await byId(admin, order.id)).notices.map(n => [n.title, n.state])
     // Письма прошлых шагов уходят первыми и дальше не мешают.
     await notify(later())
-    const formMail = mails('vera.zayavkina@example.test').map(qp).find(text => text.includes('Мы получили вашу заявку № ' + requestId + '.'))
+    const formMail = mails(veraMail).map(qp).find(text => text.includes('Мы получили вашу заявку № ' + requestId + '.'))
     assert(formMail && !formMail.includes('Вера') && !formMail.includes(wanted))
 
     const order = await place('status')
