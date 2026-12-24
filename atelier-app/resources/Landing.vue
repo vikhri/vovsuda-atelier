@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import front from './img/jacket.jpg'
-import skirt from './img/skirt.jpg'
-import knit from './img/knit.jpg'
+import Icon from './Icon.vue'
+import { models } from './models'
 import SiteFooter from './site/SiteFooter.vue'
 import SiteHeader from './site/SiteHeader.vue'
 import { CHAT, PHONE, TEL } from './site/links'
@@ -17,9 +17,6 @@ const routes = [
   ['pattern', 'Модель из коллекции', 'Сошьём по вашим меркам'],
   ['custom', 'Своя идея', 'По эскизу, фото или ссылке'],
   ['repair', 'Подгонка и ремонт', 'Любой вещи из вашего гардероба'],
-] as const
-const models = [
-  ['Жакет с пелериной', 'шерсть', front], ['Мини-юбка к жакету', 'шерсть', skirt], ['Водолазка плиссе', 'трикотаж', knit],
 ] as const
 const care = [
   ['Заявка', 'с сайта'], ['Консультация', 'мерки и ткань'], ['Заказ', 'цена и дата выдачи'],
@@ -50,7 +47,7 @@ const path = [
           <div class="routes">
             <a v-for="[service, title, note] in routes" :key="service" class="route" :href="apply(service)">
               <span><b>{{ title }}</b>{{ note }}</span>
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" /></svg>
+              <Icon name="arrow" />
             </a>
           </div>
           <div class="hero-actions">
@@ -104,7 +101,7 @@ const path = [
           <p>Удобнее голосом — позвоните, администратор ответит на вопросы и поможет с заявкой.</p>
           <a class="big" :href="TEL">{{ PHONE }}</a>
           <a class="chat" :href="CHAT" target="_blank" rel="noopener">
-            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4L3 11l6 2 2 6 3-4 5 4 2-15z" /></svg> Написать в Telegram</a>
+            <Icon name="chat" small /> Написать в Telegram</a>
         </div>
       </div>
     </div></section>

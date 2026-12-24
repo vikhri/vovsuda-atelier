@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useForm } from '@inertiajs/vue3'
+import ClientShell from './ClientShell.vue'
+import FieldError from './FieldError.vue'
+import Icon from './Icon.vue'
+import RequestLabel from './RequestLabel.vue'
+import { models } from './models'
 const props = defineProps<{
   services: Record<string, string>
   heard: Record<string, string>
@@ -20,116 +25,186 @@ const form = useForm({
   heard_from: '', no_telegram: false, consent_pd: false, consent_marketing: false, files: [] as File[],
   uuid: props.uuid, started: props.started, website: '', ...utm,
 })
+/** Что входит в услугу. Названия услуг приходят с сервера. */
+const hints: Record<string, string> = {
+  pattern: 'Модель из коллекции по вашим меркам, можно с правками',
+  custom: 'Своя идея: по эскизу, фото или ссылке',
+  repair: 'Ушить, укоротить, заменить молнию или подкладку',
+}
+const errors: Partial<Record<keyof typeof form.errors, string>> = {
+  service: 'Выберите услугу', garment: 'Опишите изделие', customer: 'Укажите имя', phone: 'Проверьте номер телефона',
+  email: 'Проверьте почту', desired_date: 'Выберите дату не раньше сегодняшней',
+  reference_url: 'Нужна ссылка, начинающаяся с https://', consent_pd: 'Без согласия мы не сможем принять заявку',
+}
+const repair = computed(() => form.service === 'repair')
 const types: Record<string, string> = { 'image/jpeg': 'JPG', 'image/png': 'PNG', 'image/webp': 'WebP', 'application/pdf': 'PDF' }
 const notice = ref('')
 const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+
 /** Файлы из выбора, перетаскивания и буфера обмена: тип, размер и число проверяются сразу. */
+const previews = ref<string[]>([])
+const over = ref(false)
 function add(list: FileList | File[] | null | undefined) {
   notice.value = ''
   for (const file of Array.from(list ?? [])) {
     if (!types[file.type]) notice.value = `«${file.name}»: подходят только JPG, PNG, WebP и PDF`
     else if (file.size > props.limits.mb * 1024 * 1024) notice.value = `«${file.name}» больше ${props.limits.mb} МБ`
     else if (form.files.length >= props.limits.files) notice.value = `Можно приложить не больше ${props.limits.files} файлов`
-    else form.files.push(file)
+    else {
+      form.files.push(file)
+      previews.value.push(file.type === 'application/pdf' ? '' : URL.createObjectURL(file))
+    }
   }
 }
+function remove(index: number) {
+  form.files.splice(index, 1)
+  URL.revokeObjectURL(previews.value.splice(index, 1)[0])
+  notice.value = ''
+}
+onBeforeUnmount(() => previews.value.forEach(url => URL.revokeObjectURL(url)))
 const picker = ref<HTMLInputElement>()
 function pick(event: Event) {
   add((event.target as HTMLInputElement).files)
   picker.value!.value = ''
 }
-const size = (bytes: number) => bytes < 1048576 ? Math.ceil(bytes / 1024) + ' КБ' : (bytes / 1048576).toFixed(1) + ' МБ'
+function drop(event: DragEvent) {
+  over.value = false
+  add(event.dataTransfer?.files)
+}
 const fileError = computed(() => Object.entries(form.errors).find(([key]) => key.startsWith('files'))?.[1])
+
+function phone() {
+  const d = form.phone.replace(/\D/g, '').replace(/^8(?=\d{10}$)/, '7').replace(/^(?=\d{10}$)/, '7')
+  if (/^7\d{10}$/.test(d)) form.phone = `+7 ${d.slice(1, 4)} ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9)}`
+}
+// Ошибка у поля исчезает, как только его поправили.
+for (const key of Object.keys(errors) as (keyof typeof errors)[]) watch(() => (form.data() as Record<string, unknown>)[key], () => form.clearErrors(key))
+
+const root = ref<HTMLFormElement>()
 function send() {
-  form.post('/atelier/zayavka', { forceFormData: true })
+  form.post('/atelier/zayavka', { forceFormData: true, async onError() {
+    await nextTick()
+    root.value?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus()
+  } })
 }
 </script>
 
 <template>
-  <div class="old">
-    <main class="apply" @paste="add($event.clipboardData?.files)">
-      <div class="brand">VOVSUDA</div>
-      <small>Ателье</small>
-      <h1>Заявка на пошив или ремонт</h1>
-      <p>Расскажите, что хотите сшить или поправить. Мы позвоним, чтобы договориться о консультации, и на ней
-        обсудим модель, сроки и стоимость.</p>
-      <form novalidate @submit.prevent="send">
-        <label>Что нужно сделать
-          <select v-model="form.service" required>
-            <option value="" disabled>Выберите услугу</option>
-            <option v-for="(title, key) in services" :key="key" :value="key">{{ title }}</option>
-          </select>
-          <span v-if="form.errors.service" role="alert">Выберите услугу</span>
-        </label>
-        <label>Изделие
-          <input v-model="form.garment" maxlength="150" placeholder="Например, платье на выпускной" required>
-          <span v-if="form.errors.garment" role="alert">Опишите изделие</span>
-        </label>
-        <label>Имя и фамилия
-          <input v-model="form.customer" autocomplete="name" maxlength="120" required>
-          <span v-if="form.errors.customer" role="alert">Укажите имя</span>
-        </label>
-        <label>Телефон
-          <input v-model="form.phone" type="tel" autocomplete="tel" inputmode="tel" required>
-          <span v-if="form.errors.phone" role="alert">Проверьте номер телефона</span>
-        </label>
-        <label>Почта
-          <input v-model="form.email" type="email" autocomplete="email" required>
-          <span class="hint">По ней вы войдёте в кабинет и увидите заказ и примерки</span>
-          <span v-if="form.errors.email" role="alert">Проверьте почту</span>
-        </label>
-        <label>Когда нужно изделие
-          <input v-model="form.desired_date" type="date" :min="today">
-          <span v-if="form.errors.desired_date" role="alert">Выберите дату не раньше сегодняшней</span>
-        </label>
-        <label>Пожелания
-          <textarea v-model="form.wishes" rows="4" maxlength="2000" placeholder="Фасон, ткань, повод, что поправить"></textarea>
-        </label>
-        <label>Ссылка на пример
-          <input v-model="form.reference_url" type="url" inputmode="url" placeholder="https://">
-          <span v-if="form.errors.reference_url" role="alert">Нужна ссылка, начинающаяся с https://</span>
-        </label>
-        <div class="drop" @dragover.prevent @drop.prevent="add($event.dataTransfer?.files)">
-          <label>Фото или эскизы
-            <input ref="picker" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf" @change="pick">
-          </label>
-          <p>До {{ limits.files }} файлов JPG, PNG, WebP или PDF, по {{ limits.mb }} МБ. Можно перетащить сюда
-            или вставить из буфера обмена.</p>
-          <ul v-if="form.files.length">
-            <li v-for="(file, index) in form.files" :key="index">
-              <span>{{ file.name }} · {{ size(file.size) }}</span>
-              <button type="button" class="link" @click="form.files.splice(index, 1)">Убрать</button>
-            </li>
-          </ul>
-          <span v-if="notice || fileError" role="alert">{{ notice || 'Проверьте файлы: тип и размер' }}</span>
-        </div>
-        <label>Откуда вы о нас узнали
-          <select v-model="form.heard_from">
-            <option value="">Не указывать</option>
-            <option v-for="(title, key) in heard" :key="key" :value="key">{{ title }}</option>
-          </select>
-        </label>
-        <label class="choice">
-          <input v-model="form.no_telegram" type="checkbox">
-          <span>У меня нет Telegram или неудобно получать в нём сообщения. О заказе мы в любом случае пишем на почту</span>
-        </label>
-        <label class="trap" aria-hidden="true">Сайт<input v-model="form.website" tabindex="-1" autocomplete="off"></label>
-        <label class="choice">
-          <input v-model="form.consent_pd" type="checkbox" required>
-          <span>Даю согласие на обработку моих персональных данных, фото и описания изделия, чтобы ателье
-            VOVSUDA рассмотрело заявку и выполнило заказ, в соответствии с
-            <a :href="policy" target="_blank" rel="noopener">политикой обработки персональных данных</a></span>
-        </label>
-        <span v-if="form.errors.consent_pd" role="alert">Без согласия мы не сможем принять заявку</span>
-        <label class="choice">
-          <input v-model="form.consent_marketing" type="checkbox">
-          <span>Хочу получать новости и предложения VOVSUDA. Это необязательно, на заявку не влияет</span>
-        </label>
-        <span v-if="form.errors.started" role="alert">{{ form.errors.started }}</span>
-        <progress v-if="form.progress" :value="form.progress.percentage" max="100"></progress>
-        <button :disabled="form.processing">Отправить заявку</button>
-      </form>
-      <p class="history">{{ stand ? 'Закрытый стенд' : 'Локальная версия' }} · Только вымышленные данные</p>
+  <ClientShell :stand="stand">
+    <main class="req" @paste="add($event.clipboardData?.files)">
+      <div class="req-main">
+        <h1>Заявка в ателье</h1>
+        <p class="sub">Расскажите, что хотите сшить или поправить. Мы позвоним, чтобы договориться о консультации, и на ней
+          обсудим модель, сроки и стоимость.</p>
+        <form ref="root" novalidate @submit.prevent="send">
+          <fieldset :aria-describedby="form.errors.service ? 'e-service' : undefined">
+            <legend>Что нужно сделать</legend>
+            <label v-for="(title, key) in services" :key="key" class="choice">
+              <input v-model="form.service" type="radio" name="service" :value="key" :aria-invalid="!!form.errors.service" required>
+              <span><b>{{ title }}</b>{{ hints[key] }}</span>
+            </label>
+            <FieldError v-if="form.errors.service" id="e-service">{{ errors.service }}</FieldError>
+          </fieldset>
+          <div class="field">
+            <label for="garment">{{ repair ? 'Вещь' : 'Изделие' }}</label>
+            <input id="garment" v-model="form.garment" class="input" maxlength="150" list="models" required
+              :placeholder="repair ? 'Например, брюки или пальто' : 'Например, жакет с пелериной'"
+              :aria-invalid="!!form.errors.garment" aria-describedby="e-garment">
+            <datalist id="models"><option v-for="[name] in models" :key="name" :value="name" /></datalist>
+            <FieldError v-if="form.errors.garment" id="e-garment">{{ errors.garment }}</FieldError>
+          </div>
+          <div class="field">
+            <label for="customer">Имя и фамилия</label>
+            <input id="customer" v-model="form.customer" class="input" autocomplete="name" maxlength="120" required
+              :aria-invalid="!!form.errors.customer" aria-describedby="e-customer">
+            <FieldError v-if="form.errors.customer" id="e-customer">{{ errors.customer }}</FieldError>
+          </div>
+          <div class="pair">
+            <div class="field">
+              <label for="phone">Телефон</label>
+              <input id="phone" v-model="form.phone" class="input" type="tel" autocomplete="tel" inputmode="tel" required
+                placeholder="+7 900 000-00-00" :aria-invalid="!!form.errors.phone" aria-describedby="e-phone" @blur="phone">
+              <FieldError v-if="form.errors.phone" id="e-phone">{{ errors.phone }}</FieldError>
+            </div>
+            <div class="field">
+              <label for="email">Почта</label>
+              <input id="email" v-model="form.email" class="input" type="email" autocomplete="email" required
+                :aria-invalid="!!form.errors.email" aria-describedby="e-email h-email">
+              <FieldError v-if="form.errors.email" id="e-email">{{ errors.email }}</FieldError>
+              <span id="h-email" class="hint">По ней вы войдёте в кабинет и увидите заказ и примерки</span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="wishes">Пожелания <span class="opt">— необязательно</span></label>
+            <textarea id="wishes" v-model="form.wishes" class="textarea" rows="4" maxlength="2000"
+              :placeholder="repair ? 'Что сделать: укоротить на 3 см, ушить в талии, заменить молнию' : 'Повод, длина, посадка, ткань — всё, что важно'"></textarea>
+          </div>
+          <div class="pair">
+            <div class="field">
+              <label for="date">Когда нужно изделие <span class="opt">— необязательно</span></label>
+              <input id="date" v-model="form.desired_date" class="input" type="date" :min="today"
+                :aria-invalid="!!form.errors.desired_date" aria-describedby="e-date">
+              <FieldError v-if="form.errors.desired_date" id="e-date">{{ errors.desired_date }}</FieldError>
+            </div>
+            <div class="field">
+              <label for="link">Ссылка на пример <span class="opt">— необязательно</span></label>
+              <input id="link" v-model="form.reference_url" class="input" type="url" inputmode="url" placeholder="https://"
+                :aria-invalid="!!form.errors.reference_url" aria-describedby="e-link">
+              <FieldError v-if="form.errors.reference_url" id="e-link">{{ errors.reference_url }}</FieldError>
+            </div>
+          </div>
+          <div class="field">
+            <span class="lbl">{{ repair ? 'Фото вещи' : 'Фото или эскизы' }} <span class="opt">— необязательно</span></span>
+            <div class="drop" :class="{ over }" @dragover.prevent="over = true" @dragleave="over = false" @drop.prevent="drop">
+              <button type="button" class="btn ghost sm" :disabled="form.files.length >= limits.files" @click="picker?.click()">
+                <Icon name="clip" /> Выбрать файлы</button>
+              <p>Или перетащите сюда, или вставьте картинку из буфера обмена. До {{ limits.files }} файлов JPG, PNG, WebP
+                или PDF, по {{ limits.mb }} МБ.</p>
+              <input ref="picker" type="file" multiple hidden accept=".jpg,.jpeg,.png,.webp,.pdf" aria-label="Фото или эскизы" @change="pick">
+            </div>
+            <FieldError v-if="notice || fileError">{{ notice || 'Проверьте файлы: тип и размер' }}</FieldError>
+            <ul v-if="form.files.length" class="thumbs">
+              <li v-for="(file, index) in form.files" :key="index">
+                <img v-if="previews[index]" :src="previews[index]" :alt="file.name">
+                <span v-else class="pdf">PDF<br>{{ file.name }}</span>
+                <button type="button" :aria-label="'Убрать ' + file.name" @click="remove(index)"><Icon name="close" small /></button>
+              </li>
+            </ul>
+          </div>
+          <div class="field">
+            <label for="heard">Откуда вы о нас узнали <span class="opt">— необязательно</span></label>
+            <select id="heard" v-model="form.heard_from" class="select">
+              <option value="">Не указывать</option>
+              <option v-for="(title, key) in heard" :key="key" :value="key">{{ title }}</option>
+            </select>
+          </div>
+          <div class="checks">
+            <label class="check">
+              <input v-model="form.no_telegram" type="checkbox">
+              <span>У меня нет Telegram или неудобно получать в нём сообщения. О заказе мы в любом случае пишем на почту</span>
+            </label>
+            <label class="check">
+              <input v-model="form.consent_pd" type="checkbox" required :aria-invalid="!!form.errors.consent_pd" aria-describedby="e-consent">
+              <span>Даю согласие на обработку моих персональных данных, фото и описания изделия, чтобы ателье
+                VOVSUDA рассмотрело заявку и выполнило заказ, в соответствии с
+                <a :href="policy" target="_blank" rel="noopener">политикой обработки персональных данных</a></span>
+            </label>
+            <FieldError v-if="form.errors.consent_pd" id="e-consent">{{ errors.consent_pd }}</FieldError>
+            <label class="check">
+              <input v-model="form.consent_marketing" type="checkbox">
+              <span>Хочу получать новости и предложения VOVSUDA. Это необязательно, на заявку не влияет</span>
+            </label>
+          </div>
+          <label class="trap" aria-hidden="true">Сайт<input v-model="form.website" tabindex="-1" autocomplete="off"></label>
+          <FieldError v-if="form.errors.started">{{ form.errors.started }}</FieldError>
+          <progress v-if="form.progress" :value="form.progress.percentage" max="100" aria-label="Отправка файлов"></progress>
+          <div><button class="btn" :class="{ loading: form.processing }" :disabled="form.processing">Отправить заявку</button></div>
+        </form>
+      </div>
+      <RequestLabel :service="services[form.service]" :repair="repair" :garment="form.garment" :customer="form.customer"
+        :date="form.desired_date" :files="form.files.length" :link="!!form.reference_url">
+        Ярлык заполняется по мере ввода. Заказ оформим после консультации, и он появится в «Моих заказах».
+      </RequestLabel>
     </main>
-  </div>
+  </ClientShell>
 </template>

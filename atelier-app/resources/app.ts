@@ -5,6 +5,7 @@ import '@fontsource-variable/jost'
 import './style.css'
 import './site/site.css'
 import './landing.css'
+import './atelier.css'
 import './old.css'
 
 // Inertia отправляет CSRF через axios: cookie ателье называется по-своему, см. App\Csrf.

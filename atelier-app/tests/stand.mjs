@@ -76,8 +76,8 @@ try {
   await guest.waitForURL(base + '/zayavka?utm_source=stand-check')
   const wanted = 'Стендовая заявка ' + mark
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
-  await guest.getByLabel('Что нужно сделать').selectOption('repair')
-  await guest.getByLabel('Изделие', { exact: true }).fill(wanted)
+  await guest.getByRole('radio', { name: /Ремонт и подгонка/ }).check()
+  await guest.getByLabel('Вещь').fill(wanted)
   await guest.getByLabel('Имя и фамилия').fill('Тест Стендова')
   await guest.getByLabel('Телефон').fill('+70000000000')
   await guest.getByLabel('Почта').fill('stand-check@example.test')
