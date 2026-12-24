@@ -27,6 +27,9 @@ export type Billing = {
   cancel: { reason: string; author: string; created_at: string } | null
   can_cancel: boolean
   can_restore: boolean
+  refunds: { amount: number; returned: number; withheld: number; reason: string; author: string; created_at: string
+    state: 'done' | 'waiting' | 'failed'; failed: { id: number; amount: number; error: string }[] }[]
+  refundable: number | null
 }
 
 const rub = new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' })

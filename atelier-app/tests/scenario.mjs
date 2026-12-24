@@ -521,7 +521,7 @@ try {
   }
   const html = await (await master.request.get(base)).text()
   assert(!/price|deposit|payments|balance|shipment|1300051|0000-0000-42/.test(html))
-  for (const action of ['invoices', 'invoices/1/revoke', 'price', 'cancel', 'restore']) {
+  for (const action of ['invoices', 'invoices/1/revoke', 'price', 'cancel', 'restore', 'refunds', 'refunds/1/retry']) {
     assert.equal(await post(master, '/orders/' + initial.id + '/' + action, { kind: 'full', work: 1, delivery: '0' }), 403)
   }
   assert.equal(await post(master, '/orders', { role: 'admin' }), 403)
@@ -691,7 +691,7 @@ try {
   assert.deepEqual(mineProps.orders.map(o => o.garment), [own])
   const view = mineProps.orders[0]
   assert.deepEqual(Object.keys(view).sort(), ['balance', 'cancelled', 'delivery', 'deposit', 'due', 'garment', 'handover_method',
-    'id', 'invoice', 'meetings', 'paid', 'payments', 'price', 'service', 'split', 'status', 'terms', 'terms_at'])
+    'id', 'invoice', 'meetings', 'paid', 'payments', 'price', 'refunds', 'service', 'split', 'status', 'terms', 'terms_at'])
   assert.deepEqual([view.status, view.price, view.deposit, view.paid, view.balance, view.payments.length, view.invoice, view.terms_at],
     ['work', 2000000, 1000000, 0, 2000000, 0, null, null])
   assert.deepEqual(view.meetings.map(m => [m.status, m.n, m.actions]), [['proposed', 1, ['confirm', 'request']]])
@@ -854,6 +854,21 @@ try {
   assert.equal(mails(nobody).length, 0)
   await guess.context().close()
 
+  // Выход: прежняя cookie не действует, использованный код повторно не впускает.
+  const clientCookies = await client.context().cookies()
+  await client.getByRole('button', { name: 'Выйти' }).click()
+  await client.getByRole('button', { name: 'Получить код' }).waitFor()
+  assert.equal(await cabinet(client), 302)
+  const replayClient = await browser.newContext()
+  await replayClient.addCookies(clientCookies)
+  assert.equal((await replayClient.request.get(base + '/kabinet', { maxRedirects: 0 })).status(), 302)
+  await replayClient.close()
+  assert.equal(await post(client, '/kabinet/kod', { email: mine }), 302)
+  assert.equal(await post(client, '/kabinet/vhod', { code }), 302)
+  assert.equal(await cabinet(client), 302)
+  assert.equal(mails(mine).length, 1)
+  await client.context().close()
+
   {
     // RetailCRM (имитация): заказ, стадии и платежи уходят отдельно, повтор не создаёт дубль.
     // artisan запускается асинхронно: имитация CRM отвечает из этого же процесса.
@@ -991,27 +1006,94 @@ try {
     crm.fault = null
     assert.deepEqual([(await crmState(offline)).state, (await byId(admin, offline.id)).stage], ['retry', 'ready'])
 
+    {
+      // Возврат: удержание, две оплаты, потерянный ответ, отказ и повтор, CRM. Отмена, цена и доставка тоже уходят.
+      const back = async (id, withheld, extra = {}) => post(admin, '/orders/' + id + '/refunds',
+        { withheld, available: (await billing(id)).refundable ?? 1, reason: 'Ткань и лекала', ...extra })
+      const records = order => crm.payments.filter(p => p.order === inCrm(order)[0].id).map(p => [p.amount, p.status])
+      const cron = async () => artisan('atelier:payments')
+      const order = await crmOrder('Возврат', { phone: crmPhone(6), email: 'vozvrat-' + tag + '@example.test', service: 'pattern', price: '30000', deposit: '17000' })
+      await settle(order.id)
+      assert.equal(await post(admin, '/orders/' + order.id + '/price', { price: '34000', deposit: '17000' }), 302)
+      assert.equal(await post(admin, '/orders/' + order.id + '/handover/method', { method: 'delivery' }), 302)
+      await settle(order.id, '500')
+      await sync()
+      assert.deepEqual([inCrm(order)[0].items[0].initialPrice, inCrm(order)[0].delivery.cost], [34000, 500])
+      assert.deepEqual(records(order), [[17000, 'paid'], [17500, 'paid']])
+      // До отмены возврата нет, удержать всё или больше нельзя, остаток по платежу меньше рубля тоже.
+      assert.equal((await billing(order.id)).refundable, null)
+      assert.equal(await back(order.id, '5000'), 422)
+      assert.equal(await post(admin, '/orders/' + order.id + '/cancel', { reason: 'Клиентка передумала' }), 302)
+      assert.equal((await billing(order.id)).refundable, 3450000)
+      for (const bad of ['34500', '40000', '17000.50', '-1']) assert.equal(await back(order.id, bad), 422, bad)
+      assert.equal(await back(order.id, '5000', { available: 100 }), 422)
+      assert.equal(kassa.refunds.length, 0)
+      // Вернуть 29 500: последний платёж целиком и 12 000 из первого. Второй ответ теряется и находится поиском, без второго возврата.
+      await admin.goto(base + '/')
+      await admin.getByText(order.garment, { exact: true }).click()
+      await admin.locator('details[open]').getByLabel('Удержать').fill('5000')
+      await admin.locator('details[open]').getByLabel('Расчёт удержания').fill('Ткань 3 000 ₽, лекала 2 000 ₽')
+      assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      kassa.fault = 'lost'
+      await admin.locator('details[open]').getByRole('button', { name: /^Вернуть 29/ }).click()
+      await until(async () => (await billing(order.id)).refunds[0]?.state === 'waiting')
+      await until(() => kassa.refunds.length === 2)
+      await admin.locator('details[open]').getByText('Возврат обрабатывается').waitFor()
+      kassa.fault = null
+      kassa.keys.clear() // Прошли сутки: ключ ЮKassa уже не помнит.
+      assert.equal(await back(order.id, '1000'), 422)
+      assert.equal(await post(admin, '/orders/' + order.id + '/restore', {}), 422)
+      for (let i = 0; i < 2; i++) await cron()
+      assert.deepEqual(kassa.refunds.map(r => r.amount.value), ['17500.00', '12000.00'])
+      const returned = await billing(order.id)
+      assert.deepEqual([returned.refunds[0].state, returned.refunds[0].amount, returned.refunds[0].withheld, returned.refundable, returned.can_restore],
+        ['done', 2950000, 500000, 500000, false])
+      await sync()
+      assert.equal(inCrm(order)[0].status, 'cancel-other')
+      assert.deepEqual(records(order), [[5000, 'paid'], [17500, 'returned'], [12000, 'returned']])
+      // Вещь отдали: в CRM заказ остаётся отменённым.
+      assert.equal(await post(admin, '/orders/' + order.id + '/handover', { mark: 'send' }), 302)
+      // Остаток возвращают позже: отказ ЮKassa виден, повтор идёт с новым ключом, ожидающий возврат закрывает уведомление.
+      kassa.refund = 'canceled'
+      assert.equal(await back(order.id, '0'), 302)
+      let last = (await billing(order.id)).refunds.at(-1)
+      assert.deepEqual([last.state, last.failed[0].error], ['failed', 'ЮKassa отменила возврат: insufficient_funds'])
+      kassa.refund = 'reject'
+      assert.equal(await post(admin, '/orders/' + order.id + '/refunds/' + last.failed[0].id + '/retry', {}), 302)
+      assert.equal((await billing(order.id)).refunds.at(-1).state, 'failed')
+      kassa.refund = 'pending'
+      assert.equal(await post(admin, '/orders/' + order.id + '/refunds/' + last.failed[0].id + '/retry', {}), 302)
+      const waiting = kassa.refunds.at(-1)
+      assert.equal(await webhook(waiting, 'refund.succeeded'), 200)
+      assert.equal((await billing(order.id)).refunds.at(-1).state, 'waiting')
+      waiting.status = 'succeeded'
+      kassa.refund = 'succeeded'
+      for (let i = 0; i < 2; i++) assert.equal(await webhook(waiting, 'refund.succeeded'), 200)
+      last = (await billing(order.id)).refunds.at(-1)
+      assert.deepEqual([last.state, last.returned, (await billing(order.id)).refundable], ['done', 500000, null])
+      assert.equal(kassa.refunds.filter(r => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.amount.value), 0), 34500)
+      await sync()
+      await sync()
+      assert.equal(inCrm(order)[0].status, 'cancel-other')
+      assert.deepEqual(records(order), [[5000, 'returned'], [17500, 'returned'], [12000, 'returned']])
+      // Клиентка видит сумму, удержание и расчёт, но не автора.
+      assert.equal(await post(admin, '/orders/' + order.id + '/email', { email: payerMail }), 302)
+      const seen = (await cabinet(payer)).orders.find(o => o.id === order.id)
+      assert.deepEqual(seen.refunds.map(r => [r.amount, r.withheld, r.done]), [[2950000, 500000, true], [500000, 0, true]])
+      assert(!JSON.stringify(seen).includes('admin@'))
+      // Ошибочную отмену без возврата можно вернуть, стадия возвращается и в CRM.
+      const mistake = await crmOrder('Ошибочная отмена', { phone: crmPhone(7) })
+      for (const action of ['cancel', 'restore']) assert.equal(await post(admin, '/orders/' + mistake.id + '/' + action, { reason: 'Ошибка' }), 302)
+      await sync()
+      assert.deepEqual(inCrm(mistake)[0].statuses, ['atelier-sewing', 'cancel-other', 'atelier-sewing'])
+    }
+
     // Мастеру и клиентке передача не видна.
     assert((await queue(master)).every(o => !('crm' in o)))
     for (const action of ['retry', 'customer']) {
       assert.equal(await post(master, '/orders/' + offline.id + '/crm/' + action, { customer: null }), 403)
     }
   }
-
-  // Выход: прежняя cookie не действует, использованный код повторно не впускает.
-  const clientCookies = await client.context().cookies()
-  await client.getByRole('button', { name: 'Выйти' }).click()
-  await client.getByRole('button', { name: 'Получить код' }).waitFor()
-  assert.equal(await cabinet(client), 302)
-  const replayClient = await browser.newContext()
-  await replayClient.addCookies(clientCookies)
-  assert.equal((await replayClient.request.get(base + '/kabinet', { maxRedirects: 0 })).status(), 302)
-  await replayClient.close()
-  assert.equal(await post(client, '/kabinet/kod', { email: mine }), 302)
-  assert.equal(await post(client, '/kabinet/vhod', { code }), 302)
-  assert.equal(await cabinet(client), 302)
-  assert.equal(mails(mine).length, 1)
-  await client.context().close()
 
   {
     // Уведомления: одно письмо на публичное изменение, исправленная сразу ошибка письма не даёт.
@@ -1166,7 +1248,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, demo DB unchanged')
+  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

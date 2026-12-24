@@ -31,13 +31,14 @@ final class Crm
     /** Код статуса в справочнике CRM: atelier-sewing, atelier-issued и так далее. */
     public static function status(string $value): string
     {
-        return config('atelier.crm.status_prefix').$value;
+        // Для отмены подходит штатный статус CRM.
+        return $value === 'cancelled' ? config('atelier.crm.cancelled_status') : config('atelier.crm.status_prefix').$value;
     }
 
-    /** Все статусы, которые передаёт приложение: стадии и отметки выдачи. */
+    /** Все статусы, которые передаёт приложение: стадии, отметки выдачи и отмена. */
     public static function statuses(): array
     {
-        return array_map(self::status(...), array_keys(Workflow::STAGES + Handover::STATES));
+        return [...array_map(self::status(...), array_keys(Workflow::STAGES + Handover::STATES)), self::status('cancelled')];
     }
 
     public static function link(?int $order): ?string

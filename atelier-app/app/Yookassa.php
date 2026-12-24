@@ -44,6 +44,28 @@ final class Yookassa
         return self::call('get', 'payments/'.rawurlencode($id));
     }
 
+    public static function refund(string $key, string $payment, int $kopecks, string $description): array
+    {
+        return self::call('post', 'refunds', [
+            'payment_id' => $payment,
+            'amount' => ['value' => self::value($kopecks), 'currency' => 'RUB'],
+            'description' => mb_substr($description, 0, 250),
+            'metadata' => ['refund' => $key],
+        ], $key);
+    }
+
+    public static function refundInfo(string $id): array
+    {
+        return self::call('get', 'refunds/'.rawurlencode($id));
+    }
+
+    /** Возврат, созданный попыткой, ответ на которую потерялся. */
+    public static function findRefund(string $payment, string $key): ?array
+    {
+        $list = self::call('get', 'refunds', ['payment_id' => $payment, 'limit' => 100]);
+        return collect($list['items'])->first(fn ($row) => ($row['metadata']['refund'] ?? null) === $key);
+    }
+
     /** Сумма строкой, как её ждёт и возвращает API: 17000.00 */
     public static function value(int $kopecks): string
     {
@@ -54,18 +76,21 @@ final class Yookassa
     {
         $config = config('atelier.yookassa');
         try {
-            $response = Http::withBasicAuth($config['shop'], $config['key'])
+            $request = Http::withBasicAuth($config['shop'], $config['key'])
                 ->withHeaders($key ? ['Idempotence-Key' => $key] : [])
-                ->withoutRedirecting()->connectTimeout(10)->timeout(35)->asJson()
+                ->withoutRedirecting()->connectTimeout(10)->timeout(35);
+            $response = ($method === 'post' ? $request->asJson() : $request)
                 ->{$method}($config['url'].'/v3/'.$path, $data);
         } catch (ConnectionException) {
             throw new YookassaError('Нет связи с ЮKassa');
         }
         $body = $response->json();
-        if ($response->status() === 200 && is_string($body['id'] ?? null) && is_string($body['status'] ?? null)) {
+        if ($response->status() === 200 && (is_array($body['items'] ?? null)
+            || (is_string($body['id'] ?? null) && is_string($body['status'] ?? null)))) {
             return $body;
         }
         throw new YookassaError('ЮKassa ответила '.$response->status().': '
-            .mb_substr(trim(($body['code'] ?? '').' '.($body['parameter'] ?? '').' '.($body['description'] ?? '')), 0, 300));
+            .mb_substr(trim(($body['code'] ?? '').' '.($body['parameter'] ?? '').' '.($body['description'] ?? '')), 0, 300),
+            in_array($response->status(), [400, 403, 404], true));
     }
 }

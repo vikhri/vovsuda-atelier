@@ -162,7 +162,7 @@ class AppServiceProvider extends ServiceProvider
             // Пустой CRM_URL выключает передачу; события копятся в crm_jobs.
             'atelier.crm' => $crm === '' ? null : self::crm($crm, array_combine($keys = [
                 'CRM_KEY', 'CRM_SITE', 'CRM_CUSTOMER_SITES', 'CRM_ORDER_TYPE', 'CRM_STATUS_PREFIX',
-                'CRM_PAYMENT_TYPE', 'CRM_PAYMENT_STATUS',
+                'CRM_PAYMENT_TYPE', 'CRM_PAYMENT_STATUS', 'CRM_REFUND_STATUS', 'CRM_CANCELLED_STATUS',
             ], array_map(fn ($key) => (string) env($key), $keys))),
             'atelier.yookassa' => self::yookassa(),
         ];
@@ -189,6 +189,8 @@ class AppServiceProvider extends ServiceProvider
             'status_prefix' => $value('CRM_STATUS_PREFIX', 'atelier-'),
             'payment_type' => $value('CRM_PAYMENT_TYPE'),
             'payment_status' => $value('CRM_PAYMENT_STATUS', 'paid'),
+            'refund_status' => $value('CRM_REFUND_STATUS', 'returned'),
+            'cancelled_status' => $value('CRM_CANCELLED_STATUS', 'cancel-other'),
         ];
     }
 

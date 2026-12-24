@@ -34,6 +34,21 @@ const cancelling = ref(false)
 const cancel = useForm({ reason: '' })
 const doCancel = () => cancel.post(url('cancel'), { ...opts, onSuccess() { cancelling.value = false; cancel.reset() } })
 const restore = () => act.post(url('restore'), opts)
+
+const refund = useForm({ withheld: '', reason: '', available: 0 })
+/** Сколько вернём при таком удержании; null — сумма не введена или не подходит. */
+const back = computed(() => {
+  const value = refund.withheld.trim().replace(',', '.')
+  if (!/^\d+(\.\d{1,2})?$/.test(value)) return null
+  const left = props.billing.refundable! - Math.round(Number(value) * 100)
+  return left > 0 ? left : null
+})
+function sendRefund() {
+  refund.available = props.billing.refundable!
+  refund.post(url('refunds'), { ...opts, onSuccess() { refund.reset() } })
+}
+const again = (id: number) => act.post(url('refunds/' + id + '/retry'), opts)
+const manual = computed(() => props.billing.payments.filter(p => p.manual).reduce((sum, p) => sum + p.amount, 0))
 const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as Record<string, string>) })[0])
 </script>
 
@@ -55,6 +70,31 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
       <span>Получено {{ changedAt(payment.created_at) }} · {{ payment.manual ? 'внесено вручную' : 'ЮKassa' }}</span>
       <b>{{ money(payment.amount) }}</b>
     </div>
+    <template v-for="(item, index) in billing.refunds" :key="index">
+      <div class="row">
+        <span>{{ item.state === 'done' ? 'Возвращено' : item.state === 'waiting' ? 'Возврат обрабатывается' : 'Возврат не прошёл' }}
+          {{ changedAt(item.created_at) }}</span>
+        <b :class="{ alert: item.state === 'failed' }">{{ money(item.amount) }}</b>
+      </div>
+      <p class="history">Удержано {{ money(item.withheld) }} · {{ item.reason }} · {{ item.author }}</p>
+      <div v-for="part in item.failed" :key="part.id" class="moves">
+        <span role="alert">{{ money(part.amount) }}: {{ part.error }}</span>
+        <button type="button" class="outline" :disabled="act.processing" @click="again(part.id)">Повторить возврат</button>
+      </div>
+    </template>
+    <form v-if="billing.refundable" class="refund" @submit.prevent="sendRefund">
+      <h3>Вернуть деньги</h3>
+      <p class="history">Можно вернуть {{ money(billing.refundable) }}. До начала работы, если ткань не куплена, и по вине ателье
+        возвращаем всё. Во время первого этапа удерживаем материалы и сделанную работу. Завершённый первый этап не возвращаем.
+        <template v-if="manual">Внесённые вручную {{ money(manual) }} через ЮKassa вернуть нельзя.</template></p>
+      <label>Удержать, ₽ · если вернуть всё, поставьте 0
+        <input v-model="refund.withheld" inputmode="decimal" required></label>
+      <label>Расчёт удержания · его увидит клиентка
+        <textarea v-model="refund.reason" rows="3" maxlength="1000" required
+          placeholder="Например: ткань 3 000 ₽, лекала 2 000 ₽"></textarea></label>
+      <p v-if="refund.hasErrors" role="alert">{{ refund.errors.withheld || refund.errors.reason || 'Обновите очередь' }}</p>
+      <button :disabled="refund.processing || back === null">{{ back === null ? 'Вернуть' : 'Вернуть ' + money(back) }}</button>
+    </form>
     <div v-if="!billing.cancel" class="row">Остаток <b>{{ money(billing.balance) }}</b></div>
 
     <template v-if="billing.invoice">
@@ -86,7 +126,7 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
     </form>
     <form v-if="cancelling && billing.can_cancel" @submit.prevent="doCancel">
       <label>Причина отмены<input v-model="cancel.reason" maxlength="500" required></label>
-      <p class="history">Неоплаченный счёт отзовём, вещь и ткань можно будет отдать без оплаты. Деньги сами не возвращаются.</p>
+      <p class="history">Неоплаченный счёт отзовём, вещь и ткань можно будет отдать без оплаты. Возврат денег оформите после отмены.</p>
       <p v-if="cancel.hasErrors" role="alert">{{ cancel.errors.reason }}</p>
       <button :disabled="cancel.processing">Отменить заказ № {{ id }}</button>
     </form>

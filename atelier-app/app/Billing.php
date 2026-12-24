@@ -109,9 +109,9 @@ final class Billing
     }
 
     /**
-     * Счета, начатые оплаты, согласия и отмены сразу для всех заказов страницы: запросов не больше четырёх.
+     * Счета, начатые оплаты, согласия и отмены сразу для всех заказов страницы: число запросов не зависит от числа заказов.
      *
-     * @return callable(int): array{invoice:?object,attempt:?object,terms:\Illuminate\Support\Collection,cancel:?object}
+     * @return callable(int): array{invoice:?object,attempt:?object,terms:\Illuminate\Support\Collection,cancel:?object,refunds:\Illuminate\Support\Collection}
      */
     public static function load(iterable $orders): callable
     {
@@ -125,9 +125,12 @@ final class Billing
             ->whereIn('order_id', $ids)->whereNull('reverted_at')
             ->get(['order_id', 'reason', 'employees.email as author', 'order_cancellations.created_at'])->keyBy('order_id');
 
+        $refunds = Refunds::load($ids);
+
         return fn (int $id) => [
             'invoice' => $invoice = $invoices->get($id), 'attempt' => $invoice ? $attempts->get($invoice->id) : null,
             'terms' => $terms->get($id, collect()), 'cancel' => $cancels->get($id),
+            'refunds' => $refunds->get($id, collect()),
         ];
     }
 
@@ -135,7 +138,7 @@ final class Billing
     public static function view(object $order, iterable $payments, array $loaded): array
     {
         $paid = (int) collect($payments)->sum('amount');
-        ['invoice' => $invoice, 'attempt' => $attempt, 'terms' => $terms, 'cancel' => $cancel] = $loaded;
+        ['invoice' => $invoice, 'attempt' => $attempt, 'terms' => $terms, 'cancel' => $cancel, 'refunds' => $refunds] = $loaded;
 
         return [
             'price' => $order->price, 'deposit' => $order->deposit, 'delivery' => $order->delivery_price,
@@ -153,17 +156,25 @@ final class Billing
             'terms_at' => Terms::accepted($order, $terms),
             'cancel' => $cancel ? ['reason' => $cancel->reason, 'author' => $cancel->author, 'created_at' => $cancel->created_at] : null,
             'can_cancel' => !Orders::closed($order),
-            'can_restore' => $cancel !== null && !Handover::frozen($order),
+            'can_restore' => $cancel !== null && !Handover::frozen($order)
+                && !$refunds->contains(fn ($r) => $r->returned > 0 || $r->state === 'waiting'),
+            'refunds' => $refunds->map(fn ($r) => array_diff_key((array) $r, ['order_id' => 0]))->values(),
+            'refundable' => Refunds::available($order, $payments, $refunds),
         ];
     }
 
     /** Счёт и условия для кабинета клиентки. */
     public static function clientView(object $order, array $loaded): array
     {
-        ['invoice' => $invoice, 'attempt' => $attempt, 'terms' => $terms] = $loaded;
+        ['invoice' => $invoice, 'attempt' => $attempt, 'terms' => $terms, 'refunds' => $refunds] = $loaded;
         return [
             'delivery' => $order->delivery_price, 'split' => self::staged($order),
             'cancelled' => $order->cancelled_at !== null,
+            // Отклонённый возврат для клиентки ещё в работе: его повторит администратор.
+            'refunds' => $refunds->map(fn ($r) => [
+                'amount' => $r->amount, 'withheld' => $r->withheld, 'reason' => $r->reason,
+                'done' => $r->state === 'done', 'created_at' => $r->created_at,
+            ])->values(),
             'invoice' => $invoice ? [
                 'id' => $invoice->id, 'title' => self::KINDS[$invoice->kind], 'amount' => $invoice->amount,
                 'delivery' => $invoice->kind === 'delivery' ? 0 : $invoice->delivery,

@@ -9,7 +9,7 @@ export async function startCrm() {
   const crm = {
     customers: [], orders: [], payments: [], log: [], fault: null,
     scopes: ['order_read', 'order_write', 'customer_read', 'customer_write', 'reference_read'],
-    statuses: byCode(STATUSES),
+    statuses: byCode([...STATUSES, 'cancel-other']),
     addCustomer(data) {
       const customer = { id: 1000 + crm.customers.length, site: 'shop', phones: [], ...data }
       crm.customers.push(customer)
@@ -30,7 +30,7 @@ export async function startCrm() {
     if ((match = path.match(/^v5\/reference\/(.+)$/))) {
       const key = match[1].replace(/-(\w)/g, (_, c) => c.toUpperCase())
       const list = { sites: byCode(['atelier', 'shop']), orderTypes: byCode(['atelier']), statuses: crm.statuses,
-        paymentTypes: byCode(['atelier-cash']), paymentStatuses: byCode(['paid', 'not-paid']) }[key]
+        paymentTypes: byCode(['atelier-cash']), paymentStatuses: byCode(['paid', 'not-paid', 'returned']) }[key]
       return list ? [200, { success: true, [key]: list }] : missing
     }
     if (method === 'GET' && path === 'v5/customers') {
@@ -65,13 +65,24 @@ export async function startCrm() {
       const payment = json('payment')
       const order = crm.orders.find(o => o.externalId === payment.order.externalId && o.site === form.get('site'))
       if (!order) return fail(400, 'Order does not exist.')
+      if (!(payment.amount > 0)) return fail(400, 'Errors in the entity format', { amount: 'This value should be between 0 and 9999999999.99.' })
       crm.payments.push({ ...payment, id: 9000 + crm.payments.length, order: order.id })
       return [201, { success: true, id: crm.payments.at(-1).id }]
+    }
+    if (method === 'POST' && (match = path.match(/^v5\/orders\/payments\/([^/]+)\/edit$/))) {
+      const payment = crm.payments.find(p => p.externalId === match[1])
+      if (!payment || form.get('by') !== 'externalId') return missing
+      const change = json('payment')
+      if (!(change.amount > 0)) return fail(400, 'Errors in the entity format', { amount: 'This value should not be blank.' })
+      Object.assign(payment, change)
+      return [200, { success: true, id: payment.id }]
     }
     if (method === 'POST' && (match = path.match(/^v5\/orders\/([^/]+)\/edit$/))) {
       const order = pick(crm.orders, match[1], form)
       if (!order) return missing
-      const { status } = json('order')
+      const { status, ...rest } = json('order')
+      Object.assign(order, rest)
+      if (!status) return [200, { success: true, id: order.id }]
       if (!crm.statuses[status]) return fail(400, 'Errors in the entity format', { status: 'Status does not exist.' })
       order.status = status
       order.statuses.push(status)
