@@ -149,7 +149,7 @@ php -d upload_max_filesize=10M -d post_max_size=60M -S 127.0.0.1:8123 -t public 
 
 ## Заявки с формы
 
-Правила — в `app/RequestController.php`. Форма открыта без входа: [локально](http://127.0.0.1:8123/atelier/zayavka), на стенде за Basic Auth. Клиентка указывает:
+Правила — в `app/RequestController.php`. Форма открыта без входа: [локально](http://127.0.0.1:8123/atelier/zayavka), на стенде тоже. Клиентка указывает:
 
 - обязательно: услугу, изделие, имя, телефон и почту — по почте она войдёт в кабинет;
 - по желанию: желаемую дату, пожелания и ссылку на пример;
@@ -272,7 +272,7 @@ php -d upload_max_filesize=10M -d post_max_size=60M -S 127.0.0.1:8123 -t public 
 
 Стенд работает на виртуальном хостинге рядом с магазином, но с ним не пересекается: отдельные поддомены atelier-stage и atelier-restore, отдельные БД и MySQL-пользователи, код вне веб-корня. Хостинг: Apache за nginx, PHP 8.2 (FastCGI), MySQL 8, cron, sendmail. Окружение `staging` берёт настройки из `<root>/shared/.env` (образец — [deploy/stand.env.example](deploy/stand.env.example)), секреты лежат только на сервере.
 
-Раскладка экземпляра `<root>` (например `~/atelier-stage`): `releases/<время>-<коммит>`, симлинк `current`, `shared/.env`, `shared/storage`, `backups/`, `stand.sh`. В веб-корне сайта лежат только `atelier/index.php` (заглушка, которая подключает `<root>/current/public/stage.php`), `atelier/.htaccess` и симлинк `atelier/build` на собранные ресурсы. Весь сайт закрыт Basic Auth. В корень стенда положены копия `.htaccess` магазина и заглушка `bitrix/urlrewrite.php`: так видно, что правила Битрикса обслуживают остальные пути и не перехватывают `/atelier/`.
+Раскладка экземпляра `<root>` (например `~/atelier-stage`): `releases/<время>-<коммит>`, симлинк `current`, `shared/.env`, `shared/storage`, `backups/`, `stand.sh`. В веб-корне сайта лежат только `atelier/index.php` (заглушка, которая подключает `<root>/current/public/stage.php`), `atelier/.htaccess` и симлинк `atelier/build` на собранные ресурсы. Basic Auth включает `BASIC_AUTH_USER` в `.env`: если он пуст, стенд открывается по адресу без пароля, но закрыт от поисковиков заголовком `X-Robots-Tag`. С 24.12.2026 stage работает без Basic Auth, экземпляр восстановления — с ним. После правки `.env` выполнить `stand.sh <root> access`. В корень стенда положены копия `.htaccess` магазина и заглушка `bitrix/urlrewrite.php`: так видно, что правила Битрикса обслуживают остальные пути и не перехватывают `/atelier/`.
 
 Первый запуск экземпляра: создать в панели сайт с PHP 8.2 и Let's Encrypt, БД и пользователя, затем записать `.env` и выполнить:
 
@@ -290,7 +290,7 @@ COMPOSER_CMD=composer deploy/build.sh <ref> <каталог>         # лока�
 bash <root>/stand.sh <root> check                             # до выпуска: маршруты, cookie, статика стенда и страницы магазина
 bash <root>/stand.sh <root> release <архив>                   # бэкап pre-<релиз>, миграции, переключение current
 bash <root>/stand.sh <root> check                             # после выпуска; сверить блок «магазин» с выводом до выпуска
-STAND_URL=https://… STAND_BASIC=… STAND_ADMIN=… STAND_MASTER=… node tests/stand.mjs   # локально: обе роли в браузере
+STAND_URL=https://… [STAND_BASIC=…] STAND_ADMIN=… STAND_MASTER=… node tests/stand.mjs   # локально: обе роли в браузере
 bash <root>/stand.sh <root> rollback [<релиз>]                # код: current на предыдущий релиз
 bash <root>/stand.sh <root> restore <root>/backups/<…>-pre-<релиз> --yes   # БД: если откатываемый релиз менял схему
 ```
