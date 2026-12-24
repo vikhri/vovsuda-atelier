@@ -17,7 +17,7 @@ class CrmController
             DB::table('crm_jobs')->where('order_id', $id)->whereIn('state', ['pending', 'failed'])
                 ->update(['state' => 'pending', 'next_at' => now()]);
         });
-        return redirect('/atelier/orders');
+        return redirect('/atelier/orders/'.$id);
     }
 
     /** Кто из найденных в CRM — эта клиентка, или завести новую. */
@@ -42,6 +42,6 @@ class CrmController
                 'state' => 'pending', 'next_at' => now(), 'candidates' => null, 'new_customer' => !$customer,
             ]);
         });
-        return redirect('/atelier/orders');
+        return redirect('/atelier/orders/'.$id);
     }
 }

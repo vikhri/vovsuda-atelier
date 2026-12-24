@@ -58,7 +58,7 @@ class MeetingController
             self::record($meeting, null, 'proposed', $at, null, $request->user()->id);
             Notices::meeting($id, $meeting);
         });
-        return redirect('/atelier/orders');
+        return redirect('/atelier/orders/'.$id);
     }
 
     public function status(Request $request, int $id, int $meeting)
@@ -73,7 +73,7 @@ class MeetingController
         $at = isset($data['starts_at']) ? self::when($data['starts_at']) : null;
 
         self::change($id, $meeting, $data['action'], $data['from'], $at, $data['note'] ?? null, $request->user()->id);
-        return redirect('/atelier/orders');
+        return redirect('/atelier/orders/'.$id);
     }
 
     /**
@@ -141,6 +141,6 @@ class MeetingController
                 Orders::moveStage($order, $to, $request->user()->id);
             }
         });
-        return redirect('/atelier/orders');
+        return redirect('/atelier/orders/'.$id);
     }
 }

@@ -136,8 +136,40 @@ try {
     assert.equal((await billing(id)).invoice, null)
     assert.equal(await post(admin, '/orders/' + id + '/email', { email }), 302)
   }
+  const until = async check => {
+    for (let i = 0; i < 60; i++) { if (await check()) return; await admin.waitForTimeout(100) }
+    throw new Error('Условие не выполнилось: ' + check)
+  }
+  const byId = async (page, id) => (await queue(page)).find(o => o.id === id)
+  /** Карточка заказа по его адресу. */
+  const open = async (page, title) => {
+    const { id, customer } = (await queue(page)).find(o => o.garment === title)
+    await page.goto(base + '/orders/' + id)
+    await page.getByRole('heading', { name: customer }).waitFor()
+    return page.locator('.acard')
+  }
+  const tag = randomUUID().slice(0, 8)
+  const crmless = async name => {
+    const garment = name + ' ' + tag
+    assert.equal(await post(admin, '/orders', { customer: 'Тест Отменова', phone: '+70000000012', email: payerMail, garment,
+      service: 'repair', due: '2031-07-01', price: '1000', deposit: '0' }), 302)
+    const { id } = (await queue(admin)).find(o => o.garment === garment)
+    assert.equal(await post(admin, '/orders/' + id + '/stage', { from: 'sewing', to: 'ready' }), 302)
+    return id
+  }
+  const notify = async (at, extra = {}) => (await promisify(execFile)('php', ['artisan', 'atelier:notify', '--limit=5000',
+    ...(at ? ['--at=' + at.toISOString()] : [])], { env: { ...env, ...extra } })).stdout
+  const later = (minutes = 11) => new Date(Date.now() + minutes * 60000)
+  // ATELIER_PART запускает одну часть: main, cabinet, crm, notices или receipts. Без неё идут все подряд.
+  const part = name => !process.env.ATELIER_PART || process.env.ATELIER_PART === name
+  if (!part('main')) {
+    await crmless('Вход')
+    await signIn(payer, payerMail)
+  }
+
+  if (part('main')) {
   const garment = 'Тестовое пальто ' + randomUUID().slice(0, 8)
-  await admin.getByText('+ Новый заказ').click()
+  await admin.getByRole('link', { name: 'Новый заказ' }).click()
   // Первый этап сам встаёт на половину цены, у ремонта этапов нет.
   await admin.getByLabel('Стоимость').fill('34000')
   assert.equal(await admin.getByLabel('Первый этап').inputValue(), '17000')
@@ -149,11 +181,12 @@ try {
     'Почта клиента': payerMail, 'Заметки': 'Проверить рукав',
   })) await admin.getByLabel(field).fill(value)
   await admin.getByText('Создать заказ').click()
-  await admin.getByText(garment).click()
+  await admin.getByRole('heading', { name: 'Тест Примерова' }).waitFor()
   const find = async () => (await queue(admin)).find(o => o.garment === garment)
   const initial = await find()
   assert.deepEqual([initial.billing.price, initial.billing.deposit, initial.billing.balance, initial.billing.staged],
     [1300051, 0, 1300051, false])
+  assert.equal(admin.url(), base + '/orders/' + initial.id)
   assert.deepEqual(initial.billing.payments, [])
   assert.equal(initial.service, 'repair')
   assert.equal(initial.stage, 'sewing')
@@ -174,8 +207,8 @@ try {
   assert.equal((await find()).stage, 'sewing')
   const stagePath = '/orders/' + initial.id + '/stage'
   const moveTo = async (page, title, count) => {
-    await page.locator('details[open]').getByRole('button', { name: title, exact: true }).click()
-    await page.waitForFunction(n => document.querySelectorAll('details[open] .history li').length === n, count)
+    await page.locator('.acard').getByRole('button', { name: title, exact: true }).click()
+    await page.waitForFunction(n => document.querySelectorAll('.acard .history li').length === n, count)
   }
   await moveTo(admin, 'Финальная отделка', 2)
   for (const [data, expected] of [
@@ -202,9 +235,33 @@ try {
   assert.equal(await post(admin, '/orders/' + plain.id + '/stage', { from: 'sewing', to: 'ready' }), 422)
   assert.equal(await post(admin, '/orders/' + plain.id + '/stage/undo', { change: 1 }), 422)
 
-  await master.getByText('Обновить').click()
-  await master.getByText(garment, { exact: true }).click()
-  const masterCard = master.locator('details[open]')
+  // Очередь: разделы, поиск, карточка по своему адресу, «Назад» и кнопка «Очередь». На телефоне список и карточка раздельно.
+  await master.getByRole('button', { name: 'Обновить' }).click()
+  assert.equal(await master.getByRole('button', { name: /^Заявки/ }).count(), 0)
+  const row = (page, order) => page.locator('.queue').getByRole('link', { name: order.garment + ' · № ' + order.id })
+  await row(master, plain).waitFor()
+  assert.equal(await row(master, initial).count(), 0)
+  await master.getByRole('button', { name: /^Выдача/ }).click()
+  await row(master, initial).waitFor()
+  await master.getByLabel('Поиск').fill('нет такого заказа')
+  await master.getByText('ничего нет').waitFor()
+  await master.getByRole('button', { name: 'Сбросить поиск' }).click()
+  await master.getByLabel('Поиск').fill(String(initial.id))
+  await row(master, initial).click()
+  const masterCard = master.locator('.acard')
+  await masterCard.getByRole('heading', { name: 'Тест Примерова' }).waitFor()
+  assert.equal(master.url(), base + '/orders/' + initial.id)
+  assert.equal(await master.locator('.queue').isVisible(), false)
+  await master.goBack()
+  await row(master, initial).waitFor()
+  assert.equal(await masterCard.isVisible(), false)
+  await master.goForward()
+  await masterCard.getByRole('link', { name: 'Очередь' }).click()
+  assert.equal(await master.getByLabel('Поиск').inputValue(), String(initial.id))
+  await master.getByLabel('Поиск').fill('')
+  await row(master, initial).click()
+  assert.equal((await master.request.get(base + '/orders/999999')).status(), 404)
+  for (const url of ['/orders/new', '/requests/1']) assert.equal((await master.request.get(base + url)).status(), 403)
   await masterCard.getByText('Проверить рукав').waitFor()
   assert.equal(await masterCard.locator('.stage b').textContent(), 'Готово к выдаче')
   await moveTo(master, 'Вернуть в «Вносим правки»', 5)
@@ -221,22 +278,6 @@ try {
   ])
   assert.equal(reworked.billing.balance, 1300051)
   // #4: примерки, итог, неявка, выдача, доставка и входящая вещь.
-  const until = async check => {
-    for (let i = 0; i < 60; i++) { if (await check()) return; await admin.waitForTimeout(100) }
-    throw new Error('Условие не выполнилось: ' + check)
-  }
-  const byId = async (page, id) => (await queue(page)).find(o => o.id === id)
-  const card = (page, title) => page.locator('details', { has: page.getByText(title, { exact: true }) })
-  const open = async (page, title) => {
-    await Promise.all([
-      page.waitForResponse(r => r.request().method() === 'GET' && r.request().headers()['x-inertia'] === 'true'),
-      page.getByText('Обновить').click(),
-    ])
-    await page.evaluate(() => new Promise(requestAnimationFrame))
-    const c = card(page, title)
-    if (!await c.evaluate(d => d.open)) await c.locator('summary').click()
-    return c
-  }
   const fitPath = '/orders/' + plain.id + '/meetings'
   const meeting = async () => (await byId(admin, plain.id)).meetings.at(-1)
   const status = async (page, action, extra = {}) => {
@@ -256,6 +297,10 @@ try {
   await until(async () => (await meeting()).status === 'reschedule')
   let all = await queue(admin)
   assert.equal(all.find(o => o.id === plain.id).attention, 'reschedule')
+  await admin.goto(base + '/orders')
+  await admin.getByRole('button', { name: /^В работе .*есть срочное/ }).click()
+  await row(admin, plain).getByText('Запрошен перенос').waitFor()
+  assert.match(await admin.locator('.qrow').first().getAttribute('class'), /flag/)
   assert(all.findIndex(o => o.id === plain.id) < all.findIndex(o => !o.attention))
   // Мастер назначает и переносит примерки наравне с администратором (#13).
   fit = await open(master, pattern)
@@ -411,6 +456,12 @@ try {
   if (process.env.ATELIER_SCREENSHOT) {
     await master.screenshot({ path: process.env.ATELIER_SCREENSHOT, fullPage: true })
   }
+  // Состоявшиеся примерки нумеруются по порядку, неявка номера не получает.
+  assert.equal(await post(admin, '/orders/' + plain.id + '/email', { email: payerMail }), 302)
+  assert.deepEqual((await cabinet(payer)).orders.find(o => o.id === plain.id).meetings.map(m => [m.status, m.n]),
+    [['held', 1], ['noshow', null], ['held', 2]])
+  assert.equal(await post(admin, '/orders/' + plain.id + '/email', { email: 'x-' + payerMail }), 302)
+
   // #7: заявка с формы гостем — файлы, UTM, согласия; дубли, спам, права на вложения, заказ из заявки.
   const guest = await browser.newPage({ viewport: { width: 360, height: 800 } })
   guest.setDefaultTimeout(6500)
@@ -548,19 +599,30 @@ try {
   assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'closed', to: 'new' }), 302)
 
   // Заказ из заявки в интерфейсе администратора: поля переносятся, вложения видит мастер.
-  await admin.getByText('Обновить').click()
-  const requestCard = admin.locator('details.request', { has: admin.getByText(wanted, { exact: true }) })
-  await requestCard.locator('summary').click()
+  await admin.goto(base + '/orders')
+  await admin.getByRole('button', { name: /^Заявки/ }).click()
+  await admin.getByRole('link', { name: wanted + ' · заявка № ' + requestId }).click()
+  const requestCard = admin.locator('.acard')
+  await requestCard.getByRole('heading', { name: 'Вера Заявкина' }).waitFor()
+  assert.equal(admin.url(), base + '/requests/' + requestId)
+  await requestCard.getByRole('button', { name: 'Открыть эскиз.png' }).click()
+  await admin.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click()
   assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-  await requestCard.getByRole('button', { name: 'Создать заказ' }).click()
+  await requestCard.getByRole('link', { name: 'Создать заказ' }).click()
   assert.deepEqual([await admin.getByLabel('Изделие').inputValue(), await admin.getByLabel('Дата выдачи').inputValue()],
     [wanted, '2031-06-01'])
   await admin.getByLabel('Стоимость').fill('5000')
   await admin.locator('form.create').getByRole('button', { name: 'Создать заказ' }).click()
-  await admin.getByRole('heading', { name: 'Очередь' }).waitFor()
+  await requestCard.getByRole('heading', { name: 'Вера Заявкина' }).waitFor()
   requests = await requestsOf()
   assert(!requests.some(r => r.id === requestId))
   const made = (await queue(master)).find(o => o.garment === wanted)
+  assert.equal(admin.url(), base + '/orders/' + made.id)
+  // Принятая заявка ведёт в свой заказ, второй раз её не принять.
+  for (const url of ['/requests/' + requestId, '/orders/new?request=' + requestId]) {
+    await admin.goto(base + url)
+    assert.equal(admin.url(), base + '/orders/' + made.id)
+  }
   assert.deepEqual([made.attachments.length, made.reference, made.service], [2, 'https://example.test/look', 'custom'])
   assert.equal((await byId(admin, made.id)).email, veraMail)
   assert.equal((await master.request.get(base + made.attachments[0].url.slice('/atelier'.length))).status(), 200)
@@ -653,7 +715,7 @@ try {
   await hirePage.goto(invite)
   await hirePage.getByText('Новая Мастерова · Мастер').waitFor()
   await setPassword(hirePage, invite, 'hire-pass-01', 'Задать пароль и войти')
-  await hirePage.getByText('Новая Мастерова · Мастер').waitFor()
+  await hirePage.getByText('Мастер · Новая Мастерова').waitFor()
   assert.equal(await hirePage.getByRole('link', { name: 'Сотрудники' }).count(), 0)
   assert((await queue(hirePage)).every(o => !('price' in o) && !('billing' in o)))
   assert(await hirePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -671,11 +733,14 @@ try {
 
   // Блокировка завершает обе сессии сотрудника, включая ту, что не делала запросов, и не возвращает их после разблокировки.
   const other = await fresh()
-  await other.goto(base + '/login')
+  // Ссылка на заказ, открытая до входа, после входа ведёт в этот заказ.
+  await other.goto(base + '/orders/' + plain.id)
+  assert.equal(other.url(), base + '/login')
   await other.getByLabel('Почта').fill(newcomer)
   await other.getByLabel('Пароль').fill('hire-pass-01')
   await other.getByText('Войти').click()
-  await other.getByRole('heading', { name: 'Очередь' }).waitFor()
+  await other.locator('.acard').getByRole('heading', { name: 'Тест Примерова' }).waitFor()
+  assert.equal(other.url(), base + '/orders/' + plain.id)
   await admin.reload()
   const hireCard = admin.locator('details', { has: admin.getByText(newcomer + '', { exact: true }) })
   await hireCard.locator('summary').click()
@@ -719,8 +784,14 @@ try {
   assert(staff.every(e => !('password' in e) && !('invite_token' in e)))
   for (const page of [hirePage, other, stale]) await page.context().close()
 
+  // Письмо о заявке — без имени и изделия.
+  await notify(later())
+  const formMail = mails(veraMail).map(qp).find(text => text.includes('Мы получили вашу заявку № ' + requestId + '.'))
+  assert(formMail && !formMail.includes('Вера') && !formMail.includes(wanted))
+  }
+
+  if (part('cabinet')) {
   // #8: кабинет клиентки — вход по коду из письма, свои заказы, оплаты и встречи, изоляция от чужих и от сотрудников.
-  const tag = randomUUID().slice(0, 8)
   const mine = 'klientka-' + tag + '@example.test'
   const stranger = 'drugaya-' + tag + '@example.test'
   const third = 'tretya-' + tag + '@example.test'
@@ -735,14 +806,6 @@ try {
   assert.equal(await post(admin, '/orders/' + ownOrder.id + '/meetings', { starts_at: '2031-06-10T12:00' }), 302)
   assert.equal(await post(admin, '/orders/' + otherOrder.id + '/meetings', { starts_at: '2031-06-11T12:00' }), 302)
 
-  const crmless = async name => {
-    const garment = name + ' ' + tag
-    assert.equal(await post(admin, '/orders', { customer: 'Тест Отменова', phone: '+70000000012', email: payerMail, garment,
-      service: 'repair', due: '2031-07-01', price: '1000', deposit: '0' }), 302)
-    const { id } = (await queue(admin)).find(o => o.garment === garment)
-    assert.equal(await post(admin, '/orders/' + id + '/stage', { from: 'sewing', to: 'ready' }), 302)
-    return id
-  }
   const client = await fresh()
   await askCode(client, ' ' + mine.toUpperCase() + ' ')
   assert(await client.getByRole('button', { name: /Отправить код ещё раз через/ }).isDisabled())
@@ -895,12 +958,6 @@ try {
   ])
   assert.deepEqual((await cabinet(client)).orders[0].meetings[0].actions, [])
 
-  // Состоявшиеся примерки нумеруются по порядку, неявка номера не получает.
-  assert.equal(await post(admin, '/orders/' + plain.id + '/email', { email: payerMail }), 302)
-  assert.deepEqual((await cabinet(payer)).orders.find(o => o.id === plain.id).meetings.map(m => [m.status, m.n]),
-    [['held', 1], ['noshow', null], ['held', 2]])
-  assert.equal(await post(admin, '/orders/' + plain.id + '/email', { email: 'x-' + payerMail }), 302)
-
   // Чужой заказ, чужая встреча, действия сотрудников и маршруты сотрудников клиентке недоступны.
   const otherMeeting = (await byId(admin, otherOrder.id)).meetings[0]
   const mineMeeting = '/kabinet/orders/' + ownOrder.id + '/meetings/'
@@ -960,7 +1017,16 @@ try {
   assert.equal(mails(mine).length, 1)
   await client.context().close()
 
-  {
+  await notify(later())
+  // Клиентка просит перенос: письмо команде с пожеланием, без её контактов. Мастеру не пишем.
+  const teamMail = mails('admin@atelier.test').map(qp).find(text => text.includes('по заказу № ' + ownOrder.id + ':'))
+  assert(teamMail.includes('Лучше вечером в будни') && teamMail.includes('/atelier/orders/' + ownOrder.id) && !teamMail.includes(mine))
+  assert.equal(mails('master@atelier.test').length, 0)
+  // Чеки выключены: в запросах к ЮKassa их нет.
+  assert(kassa.bodies.length && kassa.bodies.every(body => !('receipt' in body)))
+  }
+
+  if (part('crm')) {
     // RetailCRM (имитация): заказ, стадии и платежи уходят отдельно, повтор не создаёт дубль.
     // artisan запускается асинхронно: имитация CRM отвечает из этого же процесса.
     const artisan = async (...args) => {
@@ -1052,9 +1118,8 @@ try {
     assert.deepEqual(inCrm(lost)[0].statuses, ['atelier-sewing'])
     assert.deepEqual(paid(lost), [100, 12900.51])
     crm.statuses['atelier-fixes'] = { code: 'atelier-fixes', active: true }
-    await admin.goto(base + '/orders')
-    await admin.getByText(lost.garment, { exact: true }).click()
-    await admin.locator('details[open] .crm').getByRole('button', { name: 'Повторить' }).click()
+    await open(admin, lost.garment)
+    await admin.locator('.acard .crm').getByRole('button', { name: 'Повторить' }).click()
     await until(async () => (await crmState(lost)).state === 'retry')
     await sync()
     assert.deepEqual(inCrm(lost)[0].statuses, ['sewing', 'fixes', 'finishing', 'ready'].map(x => 'atelier-' + x))
@@ -1069,9 +1134,8 @@ try {
     assert.equal((await crmState(doubtful)).candidates.length, 2)
     assert.equal(inCrm(doubtful).length, 0)
     assert.equal(await post(admin, '/orders/' + doubtful.id + '/crm/customer', { customer: known.id }), 422)
-    await admin.goto(base + '/orders')
-    await admin.getByText(doubtful.garment, { exact: true }).click()
-    await admin.locator('details[open] .crm').getByRole('button', { name: 'Почтова' }).click()
+    await open(admin, doubtful.garment)
+    await admin.locator('.acard .crm').getByRole('button', { name: 'Почтова' }).click()
     await until(async () => (await crmState(doubtful)).state === 'waiting')
     assert.equal(await post(admin, '/orders/' + doubtful.id + '/crm/customer', { customer: right.id }), 422)
     const again = await crmOrder('Второй', contacts)
@@ -1120,16 +1184,15 @@ try {
       assert.equal(await back(order.id, '5000', { available: 100 }), 422)
       assert.equal(kassa.refunds.length, 0)
       // Вернуть 29 500: последний платёж целиком и 12 000 из первого. Второй ответ теряется и находится поиском, без второго возврата.
-      await admin.goto(base + '/orders')
-      await admin.getByText(order.garment, { exact: true }).click()
-      await admin.locator('details[open]').getByLabel('Удержать').fill('5000')
-      await admin.locator('details[open]').getByLabel('Расчёт удержания').fill('Ткань 3 000 ₽, лекала 2 000 ₽')
+      await open(admin, order.garment)
+      await admin.locator('.acard').getByLabel('Удержать').fill('5000')
+      await admin.locator('.acard').getByLabel('Расчёт удержания').fill('Ткань 3 000 ₽, лекала 2 000 ₽')
       assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       kassa.fault = 'lost'
-      await admin.locator('details[open]').getByRole('button', { name: /^Вернуть 29/ }).click()
+      await admin.locator('.acard').getByRole('button', { name: /^Вернуть 29/ }).click()
       await until(async () => (await billing(order.id)).refunds[0]?.state === 'waiting')
       await until(() => kassa.refunds.length === 2)
-      await admin.locator('details[open]').getByText('Возврат обрабатывается').waitFor()
+      await admin.locator('.acard').getByText('Возврат обрабатывается').waitFor()
       kassa.fault = null
       kassa.keys.clear() // Прошли сутки: ключ ЮKassa уже не помнит.
       assert.equal(await back(order.id, '1000'), 422)
@@ -1141,11 +1204,10 @@ try {
         ['done', 2950000, 500000, 500000, false])
       await sync()
       // Форма повторного возврата спрятана за ссылкой: удержанное не вернуть случайно.
-      await admin.goto(base + '/orders')
-      await admin.getByText(order.garment, { exact: true }).click()
-      assert.equal(await admin.locator('details[open]').getByLabel('Удержать').count(), 0)
-      await admin.locator('details[open]').getByRole('button', { name: 'Вернуть ещё' }).click()
-      await admin.locator('details[open]').getByLabel('Удержать').waitFor()
+      await open(admin, order.garment)
+      assert.equal(await admin.locator('.acard').getByLabel('Удержать').count(), 0)
+      await admin.locator('.acard').getByRole('button', { name: 'Вернуть ещё' }).click()
+      await admin.locator('.acard').getByLabel('Удержать').waitFor()
       assert.equal(inCrm(order)[0].status, 'cancel-other')
       assert.deepEqual(records(order), [[5000, 'paid'], [17500, 'returned'], [12000, 'returned']])
       // Вещь отдали: в CRM заказ остаётся отменённым.
@@ -1192,11 +1254,8 @@ try {
     }
   }
 
-  {
+  if (part('notices')) {
     // Уведомления: одно письмо на публичное изменение, исправленная сразу ошибка письма не даёт.
-    const notify = async (at, extra = {}) => (await promisify(execFile)('php', ['artisan', 'atelier:notify', '--limit=5000',
-      ...(at ? ['--at=' + at.toISOString()] : [])], { env: { ...env, ...extra } })).stdout
-    const later = (minutes = 11) => new Date(Date.now() + minutes * 60000)
     const subjects = email => mails(email).map(entry => {
       const raw = entry.match(/^Subject: (.*(?:\r?\n[ \t].*)*)/m)[1]
       return raw.replace(/\?=\s+=\?/g, '?==?').replace(/\r?\n(?=[ \t])/g, '').replace(/=\?utf-8\?Q\?(.*?)\?=/gi, (_, text) => qp(text.replace(/_/g, ' ')))
@@ -1213,8 +1272,6 @@ try {
     const journal = async order => (await byId(admin, order.id)).notices.map(n => [n.title, n.state])
     // Письма прошлых шагов уходят первыми и дальше не мешают.
     await notify(later())
-    const formMail = mails(veraMail).map(qp).find(text => text.includes('Мы получили вашу заявку № ' + requestId + '.'))
-    assert(formMail && !formMail.includes('Вера') && !formMail.includes(wanted))
 
     const order = await place('status')
     await notify()
@@ -1333,9 +1390,6 @@ try {
     await notify(eve(9))
     assert.deepEqual(told().slice(3), ['Завтра примерка в 14:00'])
 
-    // Клиентка просит перенос: письмо команде с пожеланием, без её контактов. Мастеру не пишем.
-    const teamMail = mails('admin@atelier.test').map(qp).find(text => text.includes('по заказу № ' + ownOrder.id + ':'))
-    assert(teamMail.includes('Лучше вечером в будни') && !teamMail.includes(mine))
     assert.equal(mails('master@atelier.test').length, 0)
 
     // Почта не работает: ателье работает, письмо ждёт, администратор видит причину и повторяет сам.
@@ -1358,18 +1412,17 @@ try {
     await notify()
     assert.equal((await byId(admin, silent.id)).notices[0].error, 'Почта не указана')
     assert((await queue(master)).every(o => !('notices' in o) && !('no_telegram' in o)))
-    await admin.getByText('Обновить').click()
-    await admin.getByText(order.garment, { exact: true }).click()
-    await admin.locator('details[open] .notices').getByText('Нужна доработка · отправлено', { exact: false }).waitFor()
+    await open(admin, order.garment)
+    await admin.locator('.acard .notices').getByText('Нужна доработка · отправлено', { exact: false }).waitFor()
     assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
 
-  {
+  if (part('receipts')) {
     // Чеки. До сих пор они были выключены: в запросах к ЮKassa их нет.
-    assert(kassa.bodies.length > 10 && kassa.bodies.every(body => !('receipt' in body)))
-    assert(!kassa.log.some(line => line.includes('/v3/receipts')))
     const late = await crmless('Оплата без чека')
     await settle(late)
+    assert(kassa.bodies.length > (process.env.ATELIER_PART ? 0 : 10) && kassa.bodies.every(body => !('receipt' in body)))
+    assert(!kassa.log.some(line => line.includes('/v3/receipts')))
     // Включить чеки без налогового режима, без НДС или с НДС 0% нельзя.
     for (const bad of ['on', 'on,2', 'on,,1', 'on,2,2', 'on,9,1', 'yes,2,1']) {
       await assert.rejects(promisify(execFile)('php', ['artisan', 'atelier:payments'], { env: { ...env, ATELIER_TEST_RECEIPTS: bad } }), undefined, bad)
@@ -1534,10 +1587,9 @@ try {
     assert.equal(await resend(), 302)
     assert.equal((await billing(repair)).receipts.at(-1).error, 'Касса не смогла зарегистрировать чек')
     kassa.receipt = 'succeeded'
-    await admin.goto(base + '/orders')
-    await admin.getByText('Чек: ремонт ' + tag, { exact: true }).click()
+    await open(admin, 'Чек: ремонт ' + tag)
     assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-    await admin.locator('details[open]').getByRole('button', { name: 'Отправить чек снова' }).click()
+    await admin.locator('.acard').getByRole('button', { name: 'Отправить чек снова' }).click()
     await until(async () => (await states(repair)).at(-1)[2] === 'succeeded')
     const total = kassa.receipts.length
     assert.equal(await resend(), 302)
@@ -1564,9 +1616,8 @@ try {
     await settle(byHand)
     await cron()
     assert.deepEqual(await states(byHand), [['payment', 100000, 'failed']])
-    await admin.goto(base + '/orders')
-    await admin.getByText('Чек: вручную ' + tag, { exact: true }).click()
-    await admin.locator('details[open]').getByRole('button', { name: 'Чек оформлен в кассе вручную' }).click()
+    await open(admin, 'Чек: вручную ' + tag)
+    await admin.locator('.acard').getByRole('button', { name: 'Чек оформлен в кассе вручную' }).click()
     await until(async () => (await states(byHand))[0][2] === 'manual')
     await cron(1441)
     assert.deepEqual(await states(byHand), [['payment', 100000, 'manual']])

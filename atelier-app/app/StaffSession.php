@@ -27,6 +27,13 @@ class StaffSession
         $request->session()->put(self::VERSION, $employee->session_version);
     }
 
+    /** Куда вести после входа: в заказ, ссылку на который открыли до входа, иначе в очередь. */
+    public static function target(Request $request): string
+    {
+        $path = (string) parse_url((string) $request->session()->pull('url.intended'), PHP_URL_PATH);
+        return preg_match('#^/atelier/orders/\d+$#D', $path) ? $path : '/atelier/orders';
+    }
+
     public static function end(Request $request): void
     {
         Auth::logout();

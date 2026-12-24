@@ -192,6 +192,6 @@ class RequestController
                 'status' => $data['to'], 'handled_by' => $request->user()->id, 'handled_at' => now(),
             ]);
         });
-        return redirect('/atelier/orders');
+        return redirect('/atelier/requests/'.$id);
     }
 }

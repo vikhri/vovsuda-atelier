@@ -129,7 +129,7 @@ final class NoticeTexts
         return ["Заказ № $order->id: просят перенести примерку", [
             "Клиент просит перенести примерку по заказу № $order->id: ".self::when($meeting, true).'.',
             'Пожелание: '.($wish ?: 'не указано'),
-            "Предложить новое время:\n".url('/atelier/orders'),
+            "Предложить новое время:\n".url('/atelier/orders/'.$order->id),
         ]];
     }
 

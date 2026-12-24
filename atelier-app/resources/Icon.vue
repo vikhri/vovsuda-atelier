@@ -12,6 +12,8 @@ const paths = {
   search: 'M4.5 11a6.5 6.5 0 1013 0 6.5 6.5 0 10-13 0M16 16l4.5 4.5',
   cal: 'M3.5 5h17v15.5h-17zM3.5 10h17M8 3v4M16 3v4',
   out: 'M8 5h11v11M19 5L5 19',
+  plus: 'M12 5v14M5 12h14',
+  reload: 'M19.5 12a7.5 7.5 0 11-2.2-5.3L20 9.5M20 4v5.5h-5.5',
 }
 export type IconName = keyof typeof paths
 </script>

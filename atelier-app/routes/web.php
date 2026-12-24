@@ -30,7 +30,7 @@ Route::prefix('atelier')->group(function () {
             return back()->withErrors(['email' => 'Проверьте почту и пароль']);
         }
         StaffSession::start($request, $employee);
-        return redirect('/atelier/orders');
+        return redirect(StaffSession::target($request));
     })->middleware('throttle:atelier-login');
 
     // Ссылка-приглашение и ссылка для нового пароля, без входа.
@@ -68,6 +68,9 @@ Route::prefix('atelier')->group(function () {
             return redirect('/atelier/login');
         });
         Route::get('orders', [OrderController::class, 'index']);
+        Route::get('orders/new', [OrderController::class, 'create']);
+        Route::get('orders/{id}', [OrderController::class, 'show'])->whereNumber('id');
+        Route::get('requests/{id}', [OrderController::class, 'request'])->whereNumber('id');
         Route::post('orders', [OrderController::class, 'store']);
         Route::post('orders/{id}/email', [OrderController::class, 'email'])->whereNumber('id');
         Route::post('orders/{id}/invoices', [BillingController::class, 'invoice'])->whereNumber('id');
