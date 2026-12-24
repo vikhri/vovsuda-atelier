@@ -3,11 +3,13 @@
 namespace App;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Кабинет клиентки: вход по коду из письма, свои заказы, оплаты и встречи.
@@ -18,6 +20,9 @@ class ClientController
 {
     /** Почта вошедшей клиентки в сессии. */
     public const SESSION = 'client_email';
+    /** Заказ, который открывали до входа, и заказ, который сейчас оплачивают. */
+    public const NEXT = 'client_next';
+    public const PAYING = 'client_paying';
     private const PENDING = 'client_pending';
     private const PENDING_AT = 'client_pending_at';
     /** Запросов кода в час: на одну почту и с одного адреса. */
@@ -100,13 +105,14 @@ class ClientController
         $request->session()->regenerate();
         $request->session()->regenerateToken();
         $request->session()->put(self::SESSION, $email);
-        return redirect('/atelier/kabinet');
+        $next = $request->session()->pull(self::NEXT);
+        return redirect('/atelier/kabinet'.($next && self::own($email, $next) ? '/orders/'.$next : ''));
     }
 
     /** Выход клиентки. Сессию сотрудника в том же браузере не трогает. */
     public function logout(Request $request)
     {
-        $request->session()->forget([self::SESSION, self::PENDING, self::PENDING_AT]);
+        $request->session()->forget([self::SESSION, self::PENDING, self::PENDING_AT, self::NEXT, self::PAYING]);
         $request->session()->regenerate(true);
         $request->session()->regenerateToken();
         Inertia::clearHistory();
@@ -125,10 +131,65 @@ class ClientController
         };
     }
 
-    public function index(Request $request): Response
+    private static function own(string $email, int $id): bool
+    {
+        return DB::table('orders')->where('id', $id)->where('email', $email)->exists();
+    }
+
+    public function index(Request $request)
     {
         $email = $request->session()->get(self::SESSION);
-        $orders = DB::table('orders')->where('email', $email)->orderByDesc('id')
+        // Возврат со страницы оплаты: сразу к оплачиваемому заказу.
+        $paying = $request->has('oplata') ? $request->session()->get(self::PAYING) : null;
+        if ($paying && self::own($email, $paying)) {
+            return redirect('/atelier/kabinet/orders/'.$paying.'?oplata=1');
+        }
+        return Inertia::render('Cabinet', ['orders' => self::orders($email), ...self::common($email)]);
+    }
+
+    /** Один заказ по своему адресу. Чужой — 404. */
+    public function show(Request $request, int $id): Response
+    {
+        $email = $request->session()->get(self::SESSION);
+        $order = self::orders($email, $id)[0] ?? abort(404);
+        return Inertia::render('CabinetOrder', ['order' => $order, ...self::common($email)]);
+    }
+
+    /** Фото изделия — первый снимок из заявки, по которой создан свой заказ. */
+    public function photo(Request $request, int $id): StreamedResponse
+    {
+        $email = $request->session()->get(self::SESSION);
+        abort_unless(self::own($email, $id), 404);
+        return RequestController::send(self::photos($email, [$id])->get($id) ?? abort(404));
+    }
+
+    /**
+     * Только из заявок с той же почтой: если заказ передали на другую, прежние вложения не показываем.
+     *
+     * @return Collection<int, object> первый снимок заявки по номеру заказа
+     */
+    private static function photos(string $email, iterable $ids): Collection
+    {
+        return DB::table('order_request_files')
+            ->join('order_requests', 'order_requests.id', '=', 'order_request_files.request_id')
+            ->whereIn('order_requests.order_id', $ids)->where('order_requests.email', $email)
+            ->where('order_request_files.mime', 'like', 'image/%')
+            ->orderByDesc('order_request_files.id')->get(['order_request_files.*', 'order_requests.order_id'])->keyBy('order_id');
+    }
+
+    private static function common(string $email): array
+    {
+        return [
+            'email' => $email, 'services' => Workflow::SERVICES, 'statuses' => self::PUBLIC,
+            'meetingStatuses' => Fittings::STATUSES, 'methods' => Handover::METHODS,
+            'online' => Yookassa::enabled(), 'stand' => app()->environment('staging'),
+        ];
+    }
+
+    /** Свои заказы, новые первыми, или один из них. */
+    private static function orders(string $email, ?int $id = null): Collection
+    {
+        $orders = DB::table('orders')->where('email', $email)->when($id, fn ($q) => $q->where('id', $id))->orderByDesc('id')
             ->get(['id', 'garment', 'service', 'stage', 'due', 'price', 'deposit', 'delivery_price',
                 'handover_method', 'handover_state', 'inbound_state', 'cancelled_at', 'created_at']);
         $ids = $orders->pluck('id');
@@ -140,37 +201,32 @@ class ClientController
         $wishes = DB::table('order_meeting_changes')->whereIn('meeting_id', $meetings->flatten()->pluck('id'))
             ->where('to_status', 'reschedule')->orderBy('id')->get(['meeting_id', 'note'])->keyBy('meeting_id');
 
+        $photos = self::photos($email, $ids);
         $calc = Billing::load($orders);
-        return Inertia::render('Cabinet', [
-            'email' => $email,
-            'orders' => $orders->map(function ($order) use ($payments, $meetings, $wishes, $calc) {
-                $frozen = Orders::closed($order);
-                $paid = $payments->get($order->id, collect());
-                $number = 0;
-                return [
-                    'id' => $order->id, 'garment' => $order->garment, 'service' => $order->service,
-                    'status' => self::status($order), 'due' => $order->due,
-                    'handover_method' => $order->handover_method,
-                    'price' => $order->price, 'deposit' => $order->deposit,
-                    'paid' => $paid->sum('amount'), 'balance' => Billing::balance($order, (int) $paid->sum('amount')),
-                    ...Billing::clientView($order, $calc($order->id)),
-                    'payments' => $paid->map(fn ($p) => ['amount' => $p->amount, 'created_at' => $p->created_at])->values(),
-                    'meetings' => $meetings->get($order->id, collect())->map(fn ($m) => [
+        return $orders->map(function ($order) use ($payments, $meetings, $wishes, $photos, $calc) {
+            $frozen = Orders::closed($order);
+            $paid = $payments->get($order->id, collect());
+            $number = 0;
+            return [
+                'id' => $order->id, 'garment' => $order->garment, 'service' => $order->service,
+                'status' => self::status($order), 'due' => $order->due,
+                'handover_method' => $order->handover_method,
+                'photo' => $photos->has($order->id) ? '/atelier/kabinet/orders/'.$order->id.'/photo' : null,
+                'price' => $order->price, 'deposit' => $order->deposit,
+                'paid' => $paid->sum('amount'), 'balance' => Billing::balance($order, (int) $paid->sum('amount')),
+                ...Billing::clientView($order, $calc($order->id)),
+                'payments' => $paid->map(fn ($p) => ['amount' => $p->amount, 'created_at' => $p->created_at])->values(),
+                'meetings' => $meetings->get($order->id, collect())->map(function ($m) use (&$number, $frozen, $wishes) {
+                    return [
                         'id' => $m->id, 'status' => $m->status, 'starts_at' => $m->starts_at,
                         'n' => $m->status === 'noshow' ? null : ++$number,
                         'wish' => $m->status === 'reschedule' ? $wishes->get($m->id)?->note : null,
                         'actions' => $frozen ? [] : array_values(array_intersect(self::ACTIONS,
                             Fittings::actions($m->status))),
-                    ])->values(),
-                ];
-            })->values(),
-            'services' => Workflow::SERVICES,
-            'statuses' => self::PUBLIC,
-            'meetingStatuses' => Fittings::STATUSES,
-            'methods' => Handover::METHODS,
-            'online' => Yookassa::enabled(),
-            'stand' => app()->environment('staging'),
-        ]);
+                    ];
+                })->values(),
+            ];
+        })->values();
     }
 
     /** Клиентка подтверждает встречу или просит перенос. Чужой заказ — 404. */
@@ -181,9 +237,8 @@ class ClientController
             'from' => ['required', 'string', Rule::in(array_keys(Fittings::STATUSES))],
             'note' => ['exclude_unless:action,request', 'required', 'string', 'max:500'],
         ]);
-        $own = DB::table('orders')->where('id', $id)->where('email', $request->session()->get(self::SESSION))->exists();
-        abort_unless($own, 404);
+        abort_unless(self::own($request->session()->get(self::SESSION), $id), 404);
         MeetingController::change($id, $meeting, $data['action'], $data['from'], null, $data['note'] ?? null, null);
-        return redirect('/atelier/kabinet');
+        return redirect('/atelier/kabinet/orders/'.$id);
     }
 }

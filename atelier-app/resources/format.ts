@@ -35,7 +35,9 @@ export type Billing = {
 }
 
 const rub = new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' })
-export const money = (kopecks: number) => rub.format(kopecks / 100)
+const whole = new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 })
+/** Копейки показываем, только если они есть. */
+export const money = (kopecks: number) => (kopecks % 100 ? rub : whole).format(kopecks / 100)
 
 export type Receipt = {
   awaiting_payment: boolean
@@ -58,8 +60,20 @@ const slot = new Intl.DateTimeFormat('ru', {
 /** Время встречи: местное время ателье без пересчёта. */
 export const when = (local: string) => slot.format(new Date(local.replace(' ', 'T')))
 
+const long = new Intl.DateTimeFormat('ru', {
+  weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+})
+export const whenLong = (local: string) => long.format(new Date(local.replace(' ', 'T')))
+const date = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', year: 'numeric' })
+const shortDate = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long' })
+/** Дата без времени; год — только если он не текущий. */
+export const day = (value: string) => {
+  const at = new Date(value.slice(0, 10) + 'T00:00:00')
+  return (at.getFullYear() === new Date().getFullYear() ? shortDate : date).format(at).replace(' г.', '')
+}
+
 const ordinal = ['Первая', 'Вторая', 'Третья', 'Четвёртая', 'Пятая']
-export const meetingTitle = (meeting: Meeting) => meeting.n
+export const meetingTitle = (meeting: { n: number | null }) => meeting.n
   ? (ordinal[meeting.n - 1] ?? meeting.n + '-я') + ' примерка' : 'Примерка'
 
 /** Состояние передачи заказа в RetailCRM, только администратору. */
