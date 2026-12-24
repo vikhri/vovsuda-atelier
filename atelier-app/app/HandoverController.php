@@ -40,7 +40,8 @@ class HandoverController
             }
             DB::table('orders')->where('id', $id)->update([$field => $to]);
             $change = self::record($id, $field, $from, $to, $user->id);
-            if ($field === 'handover_state') {
+            // Отменённый заказ в CRM остаётся отменённым, даже когда вещь отдали.
+            if ($field === 'handover_state' && $order->cancelled_at === null) {
                 CrmSync::status($id, 'handover:'.$change, $to);
             }
             Notices::status($id);
@@ -70,7 +71,7 @@ class HandoverController
             }
             DB::table('orders')->where('id', $id)->update([$data['field'] => $top->from_value]);
             $revert = self::record($id, $data['field'], $top->to_value, $top->from_value, $request->user()->id, $top->id);
-            if ($data['field'] === 'handover_state') {
+            if ($data['field'] === 'handover_state' && $order->cancelled_at === null) {
                 // Отметок не осталось — в CRM возвращается стадия.
                 CrmSync::status($id, 'handover:'.$revert, $top->from_value ?? $order->stage);
             }
@@ -101,6 +102,9 @@ class HandoverController
                 $fields['delivery_price'] = max(0, Billing::paid($id) - $order->price);
             }
             DB::table('orders')->where('id', $id)->update($fields);
+            if (($fields['delivery_price'] ?? $order->delivery_price) !== $order->delivery_price) {
+                CrmSync::totals($id);
+            }
             self::record($id, 'handover_method', $order->handover_method, $method, $request->user()->id);
         });
         return redirect('/atelier');

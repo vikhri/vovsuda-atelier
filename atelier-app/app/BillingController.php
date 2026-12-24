@@ -52,7 +52,10 @@ class BillingController
                 Orders::reject('invoice', 'ЮKassa принимает платежи от 1 ₽');
             }
             if ($next['kind'] !== 'stage1') {
-                DB::table('orders')->where('id', $id)->update(['delivery_price' => $total]);
+                if ($order->delivery_price !== $total) {
+                    DB::table('orders')->where('id', $id)->update(['delivery_price' => $total]);
+                    CrmSync::totals($id);
+                }
             }
             $invoice = DB::table('invoices')->insertGetId([
                 'order_id' => $id, 'kind' => $next['kind'], 'amount' => $next['amount'], 'delivery' => $next['delivery'],
@@ -111,6 +114,7 @@ class BillingController
                 Orders::reject('price', 'Цена меньше уже оплаченной суммы');
             }
             DB::table('orders')->where('id', $id)->update(['price' => $price, 'deposit' => $deposit]);
+            CrmSync::totals($id);
             DB::table('order_price_changes')->insert([
                 'order_id' => $id, 'from_price' => $order->price, 'to_price' => $price,
                 'from_deposit' => $order->deposit, 'to_deposit' => $deposit,
@@ -140,6 +144,7 @@ class BillingController
             DB::table('order_cancellations')->insert([
                 'order_id' => $id, 'reason' => $reason, 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
+            CrmSync::cancelled($id);
         });
         return redirect('/atelier');
     }
@@ -156,10 +161,40 @@ class BillingController
             if (Handover::frozen($order)) {
                 Orders::reject('reason', 'Изделие уже выдано');
             }
+            if (Refunds::any($id)) {
+                Orders::reject('reason', 'По заказу уже был возврат. Оформите новый заказ');
+            }
             DB::table('orders')->where('id', $id)->update(['cancelled_at' => null]);
+            CrmSync::restored($id, $order->stage);
             DB::table('order_cancellations')->where('order_id', $id)->whereNull('reverted_at')
                 ->update(['reverted_by' => $request->user()->id, 'reverted_at' => now()]);
         });
+        return redirect('/atelier');
+    }
+
+    /** Вернуть деньги по отменённому заказу за вычетом удержания. */
+    public function refund(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $data = $request->validate([
+            'withheld' => OrderController::MONEY, 'available' => 'required|integer|min:1', 'reason' => 'required|string|max:1000',
+        ]);
+        if (!Yookassa::enabled()) {
+            Orders::reject('withheld', 'ЮKassa не подключена');
+        }
+        $parts = DB::transaction(fn () => Refunds::request(Orders::lock($id), OrderController::kopecks($data['withheld']),
+            (int) $data['available'], trim($data['reason']), $request->user()->id));
+        // Решение уже записано: если связь оборвётся, возврат доведёт atelier:payments.
+        array_map(Refunds::process(...), $parts);
+        return redirect('/atelier');
+    }
+
+    public function retryRefund(Request $request, int $id, int $refund)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        if ($uuid = Refunds::again($id, $refund)) {
+            Refunds::process($uuid);
+        }
         return redirect('/atelier');
     }
 
@@ -226,6 +261,11 @@ class BillingController
                 Log::warning('ЮKassa: '.$e->getMessage());
                 return response('retry', 503, ['Content-Type' => 'text/plain']);
             }
+        }
+        $refund = is_string($id) && Yookassa::enabled()
+            ? DB::table('refunds')->where('yookassa_id', $id)->where('state', 'pending')->value('uuid') : null;
+        if ($refund && Refunds::process($refund) === 'error') {
+            return response('retry', 503, ['Content-Type' => 'text/plain']);
         }
         return response('ok', 200, ['Content-Type' => 'text/plain']);
     }

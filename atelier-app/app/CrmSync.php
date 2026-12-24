@@ -5,6 +5,7 @@ namespace App;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * Односторонняя передача заказов ателье в RetailCRM. Правила — в README, «Передача в RetailCRM».
@@ -35,6 +36,27 @@ final class CrmSync
     public static function payment(int $order, string $uuid): void
     {
         self::add($order, 'payment:'.$uuid, 'payment', $uuid);
+    }
+
+    public static function refund(int $order, string $uuid): void
+    {
+        self::add($order, 'refund:'.$uuid, 'refund', $uuid);
+    }
+
+    /** Новая цена или доставка: уходят те, что действуют в момент отправки. */
+    public static function totals(int $order): void
+    {
+        self::add($order, 'totals:'.Str::uuid(), 'totals', '');
+    }
+
+    public static function cancelled(int $order): void
+    {
+        self::add($order, 'cancel:'.Str::uuid(), 'status', 'cancelled');
+    }
+
+    public static function restored(int $order, string $stage): void
+    {
+        self::add($order, 'restore:'.Str::uuid(), 'status', $stage);
     }
 
     private static function add(int $order, string $key, string $kind, string $value): void
@@ -83,12 +105,16 @@ final class CrmSync
         return $result;
     }
 
-    /** Сначала сам заказ, затем статусы строго по порядку. Платежи статусов не ждут. */
+    /** Сначала сам заказ, затем статусы строго по порядку. Платежи статусов не ждут, возвраты ждут прежних платежей и возвратов. */
     private static function waits(object $job): bool
     {
         return DB::table('crm_jobs')->where('order_id', $job->order_id)->where('id', '<', $job->id)
             ->where('state', '!=', 'done')
-            ->whereIn('kind', $job->kind === 'status' ? ['order', 'status'] : ['order'])->exists();
+            ->whereIn('kind', match ($job->kind) {
+                'status' => ['order', 'status'],
+                'refund' => ['order', 'payment', 'refund'],
+                default => ['order'],
+            })->exists();
     }
 
     private static function fail(object $job, CrmError $e): void
@@ -109,6 +135,8 @@ final class CrmSync
             'order' => self::sendOrder($job, $order),
             'status' => self::sendStatus($job, $order),
             'payment' => self::sendPayment($job, $order),
+            'refund' => self::sendRefund($job, $order),
+            'totals' => self::sendTotals($order),
         };
         if ($sent) {
             DB::table('crm_jobs')->where('id', $job->id)->update([
@@ -163,17 +191,70 @@ final class CrmSync
             'customer' => ['id' => $customer],
             'firstName' => $first, 'lastName' => $last,
             'phone' => $order->phone, 'email' => $order->email,
-            // Услуга без товара каталога: списывать со склада нечего.
-            'items' => [[
-                'productName' => Workflow::SERVICES[$order->service].': '.$order->garment,
-                'initialPrice' => $order->price / 100, 'quantity' => 1,
-            ]],
+            ...self::money($order),
             'managerComment' => 'Ателье, заказ № '.$order->id.'. Стадии и оплаты меняются только в '.url('/atelier'),
             'source' => $source ? array_filter([
                 'source' => $source->utm_source, 'medium' => $source->utm_medium, 'campaign' => $source->utm_campaign,
                 'keyword' => $source->utm_term, 'content' => $source->utm_content,
             ]) : null,
         ]);
+    }
+
+    private static function money(object $order): array
+    {
+        return [
+            // Услуга без товара каталога: списывать со склада нечего.
+            'items' => [[
+                'productName' => Workflow::SERVICES[$order->service].': '.$order->garment,
+                'initialPrice' => $order->price / 100, 'quantity' => 1,
+            ]],
+            'delivery' => ['cost' => $order->delivery_price / 100],
+        ];
+    }
+
+    /** Состав заказа CRM заменяет целиком, поэтому повтор ничего не задваивает. */
+    private static function sendTotals(object $order): bool
+    {
+        Crm::post('v5/orders/'.Crm::ref($order->uuid).'/edit', [
+            'by' => 'externalId', 'site' => self::site(), 'order' => self::money($order),
+        ]);
+        return true;
+    }
+
+    /**
+     * Возврат. Отрицательных и нулевых сумм CRM не принимает, а «Возвращён» из оплаченного не вычитает. Поэтому
+     * оплата уменьшается до остатка, а возврат ложится рядом отдельной записью. Если по платежу вернули всё,
+     * «Возвращён» становится сама оплата. Сумма записей всегда равна исходному платежу.
+     */
+    private static function sendRefund(object $job, object $order): bool
+    {
+        $refund = DB::table('refunds')->where('uuid', $job->value)->first();
+        $payment = DB::table('payments')->where('uuid', $refund->payment_uuid)->first();
+        $before = $payment->amount - (int) DB::table('refunds')->where('payment_uuid', $payment->uuid)
+            ->where('state', 'succeeded')->where('id', '<', $refund->id)->sum('amount');
+        $left = $before - $refund->amount;
+        $returned = config('atelier.crm.refund_status');
+
+        if ($left > 0) {
+            $existing = self::crmOrder($order)
+                ?? throw new CrmError('Заказа нет в RetailCRM: его удалили или сменили внешний ID');
+            if (!in_array(Crm::ref($refund->uuid), array_column($existing['payments'] ?? [], 'externalId'), true)) {
+                Crm::post('v5/orders/payments/create', ['site' => self::site(), 'payment' => [
+                    'externalId' => Crm::ref($refund->uuid),
+                    'order' => ['externalId' => Crm::ref($order->uuid)],
+                    'amount' => $refund->amount / 100,
+                    'type' => config('atelier.crm.payment_type'),
+                    'status' => $returned,
+                    'paidAt' => self::time($refund->closed_at),
+                    'comment' => 'Возврат, расчёт удержания — в карточке ателье',
+                ]]);
+            }
+        }
+        Crm::post('v5/orders/payments/'.Crm::ref($payment->uuid).'/edit', [
+            'by' => 'externalId', 'site' => self::site(),
+            'payment' => $left > 0 ? ['amount' => $left / 100] : ['amount' => $before / 100, 'status' => $returned],
+        ]);
+        return true;
     }
 
     private static function sendStatus(object $job, object $order): bool

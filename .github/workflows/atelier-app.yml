@@ -79,7 +79,7 @@ jobs:
         run: |
           # Платежи ЮKassa после сценария не дают откатить схему. Без них откат проверяем на остальных данных.
           if php artisan migrate:reset --force; then echo 'Откат с платежами должен быть отклонён'; exit 1; fi
-          mysql -h 127.0.0.1 -uroot -pci-only atelier_test -e 'delete from payments where created_by is null'
+          mysql -h 127.0.0.1 -uroot -pci-only atelier_test -e 'delete from refunds; delete from payments where created_by is null'
           php artisan migrate:reset --force
           php artisan migrate --force
           echo 'ci-password-1' | php artisan atelier:employee ci@example.test admin --name=CI --password-stdin

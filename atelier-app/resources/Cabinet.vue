@@ -8,6 +8,7 @@ type ClientOrder = {
   id: number; garment: string; service: string; status: string; due: string; handover_method: string
   price: number; deposit: number; paid: number; balance: number; delivery: number; split: boolean; cancelled: boolean
   invoice: { id: number; title: string; amount: number; delivery: number; started: boolean } | null
+  refunds: { amount: number; withheld: number; reason: string; done: boolean; created_at: string }[]
   terms: string | null; terms_at: string | null
   payments: { amount: number; created_at: string }[]
   meetings: ClientMeeting[]
@@ -106,6 +107,10 @@ onUnmounted(() => clearTimeout(timer))
         <div v-for="(payment, index) in order.payments" :key="index" class="row">
           Оплачено {{ day(payment.created_at) }} <b>{{ money(payment.amount) }}</b>
         </div>
+        <template v-for="(refund, index) in order.refunds" :key="'r' + index">
+          <div class="row">{{ refund.done ? 'Возврат' : 'Возврат, обрабатывается' }} {{ day(refund.created_at) }} <b>{{ money(refund.amount) }}</b></div>
+          <p class="history"><template v-if="refund.withheld">Удержано {{ money(refund.withheld) }}. </template>{{ refund.reason }}</p>
+        </template>
         <div v-if="!order.cancelled" class="row">Осталось оплатить <b>{{ money(order.balance) }}</b></div>
         <details v-if="order.terms && order.terms_at" class="terms">
           <summary>Условия заказа, подтверждены {{ day(order.terms_at) }}</summary>

@@ -6,6 +6,7 @@ use App\CrmError;
 use App\CrmSync;
 use App\Employee;
 use App\Notices;
+use App\Refunds;
 use App\Yookassa;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -78,7 +79,7 @@ Artisan::command('atelier:crm-sync {--limit=200 : событий за запус
     return 0;
 })->purpose('Передать заказы, статусы и платежи в RetailCRM');
 
-// Cron раз в минуту: оплаты, о которых не дошло уведомление. Без ключей ЮKassa ничего не делает.
+// Cron раз в минуту: оплаты, о которых не дошло уведомление, и незавершённые возвраты. Без ключей ЮKassa ничего не делает.
 Artisan::command('atelier:payments {--limit=50 : попыток за запуск}', function () {
     if (!Yookassa::enabled()) {
         return 0;
@@ -87,8 +88,12 @@ Artisan::command('atelier:payments {--limit=50 : попыток за запус�
     if ($paid || $problems) {
         $this->info("ЮKassa: оплачено $paid, с ошибкой $problems");
     }
+    ['done' => $done, 'problems' => $problems] = Refunds::run((int) $this->option('limit'));
+    if ($done || $problems) {
+        $this->info("ЮKassa: возвращено $done, с ошибкой $problems");
+    }
     return 0;
-})->purpose('Проверить незавершённые оплаты в ЮKassa');
+})->purpose('Проверить незавершённые оплаты и возвраты в ЮKassa');
 
 // Cron раз в минуту. --at переводит часы и работает только в локальной сборке и тесте.
 Artisan::command('atelier:notify {--limit=100 : писем за запуск} {--at= : который сейчас час, UTC}', function () {
@@ -131,7 +136,7 @@ Artisan::command('atelier:crm-check', function () {
             'order-types' => ['тип заказа', [$config['order_type']], 'orderTypes'],
             'statuses' => ['статус', Crm::statuses()],
             'payment-types' => ['тип оплаты', [$config['payment_type']], 'paymentTypes'],
-            'payment-statuses' => ['статус оплаты', [$config['payment_status']], 'paymentStatuses'],
+            'payment-statuses' => ['статус оплаты', [$config['payment_status'], $config['refund_status']], 'paymentStatuses'],
         ];
         foreach ($lists as $path => $list) {
             $rows = collect(Crm::get('v5/reference/'.$path)[$list[2] ?? $path] ?? [])->keyBy('code');
