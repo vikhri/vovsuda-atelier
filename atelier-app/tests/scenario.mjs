@@ -146,7 +146,7 @@ try {
   for (const [field, value] of Object.entries({
     'Имя и фамилия': 'Тест Примерова', 'Телефон': '+70000000000',
     'Изделие': garment, 'Дата выдачи': '2031-05-14', 'Стоимость': '13000,51',
-    'Почта клиентки': payerMail, 'Заметки': 'Проверить рукав',
+    'Почта клиента': payerMail, 'Заметки': 'Проверить рукав',
   })) await admin.getByLabel(field).fill(value)
   await admin.getByText('Создать заказ').click()
   await admin.getByText(garment).click()
@@ -253,7 +253,7 @@ try {
   assert.equal(await post(admin, fitPath, { starts_at: '2031-05-03T10:00' }), 422)
   assert.equal(await post(admin, fitPath, { starts_at: '2031-05-01T15:00' }), 302)
   await fit.getByRole('button', { name: 'Просит перенос' }).click()
-  await fit.getByLabel('Пожелание клиентки').fill('Лучше в субботу утром')
+  await fit.getByLabel('Пожелание клиента').fill('Лучше в субботу утром')
   await fit.getByRole('button', { name: 'Записать запрос' }).click()
   await until(async () => (await meeting()).status === 'reschedule')
   let all = await queue(admin)
@@ -272,7 +272,7 @@ try {
     ['proposed', 'reschedule', '2031-05-01 15:00', 'Лучше в субботу утром', 'admin@atelier.test'],
     ['reschedule', 'proposed', '2031-05-03 11:00', null, 'admin@atelier.test'],
   ])
-  await fit.getByRole('button', { name: 'Клиентка подтвердила' }).click()
+  await fit.getByRole('button', { name: 'Подтверждено клиентом' }).click()
   await until(async () => (await meeting()).status === 'confirmed')
   assert.equal(await post(master, fitPath + '/' + fitting.id + '/outcome', { decision: 'again', outcome: 'Рано' }), 422)
 
@@ -767,7 +767,7 @@ try {
     assert.equal((await billing(id)).terms_at, null)
     assert.equal(await bill(id), 302)
     await client.goto(base + '/kabinet')
-    await client.getByText('Согласна с условиями').click()
+    await client.getByText('Согласен(на) с условиями').click()
     await client.getByRole('button', { name: /^Оплатить/ }).click()
     await client.getByRole('heading', { name: 'Оплата 12000.00' }).waitFor()
     // Клиентка закрыла страницу, уведомление не дошло: оплату находит задание cron.
@@ -806,8 +806,8 @@ try {
   const answered = await byId(admin, ownOrder.id)
   assert.equal(answered.attention, 'reschedule')
   assert.deepEqual(answered.meetings[0].history.map(h => [h.from, h.to, h.note, h.author]), [
-    [null, 'proposed', null, 'admin@atelier.test'], ['proposed', 'confirmed', null, 'клиентка'],
-    ['confirmed', 'reschedule', 'Лучше вечером в будни', 'клиентка'],
+    [null, 'proposed', null, 'admin@atelier.test'], ['proposed', 'confirmed', null, 'клиент'],
+    ['confirmed', 'reschedule', 'Лучше вечером в будни', 'клиент'],
   ])
   assert.deepEqual((await cabinet(client)).orders[0].meetings[0].actions, [])
 

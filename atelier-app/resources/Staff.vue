@@ -27,7 +27,7 @@ const copied = ref(false)
 const actions: Record<string, string> = {
   invite: 'Приглашение', invite_link: 'Новая ссылка-приглашение', password_link: 'Ссылка для нового пароля',
   activate: 'Задан пароль, учётка действует', password: 'Пароль изменён', role: 'Роль',
-  block: 'Заблокирован', unblock: 'Разблокирован',
+  block: 'Блокировка', unblock: 'Разблокировка',
 }
 const describe = (change: Employee['history'][number]) => actions[change.action] + (change.action === 'role' || change.action === 'invite'
   ? ': ' + [change.from, change.to].filter(Boolean).map(r => props.roles[r!] ?? r).join(' → ') : '')
@@ -70,7 +70,7 @@ async function copy() {
           <option v-for="(title, key) in roles" :key="key" :value="key">{{ title }}</option>
         </select>
       </label>
-      <p class="wide">Мастер не видит цены, платежи и номер отправления. Сотрудник задаст пароль сам по ссылке, она
+      <p class="wide">Мастер не видит цены, платежи и номер отправления. Пароль сотрудник задаёт по ссылке, она
         действует 72 часа.</p>
       <button :disabled="form.processing">Пригласить</button>
     </form>

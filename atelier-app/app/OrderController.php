@@ -87,7 +87,7 @@ class OrderController
                         ? Fittings::decisions($order->service, $order->stage) : [],
                     'history' => $meetingChanges->get($meeting->id, collect())->map(fn ($change) => [
                         'from' => $change->from_status, 'to' => $change->to_status, 'starts_at' => $change->starts_at,
-                        'note' => $change->note, 'author' => $change->by_client ? 'клиентка' : $change->author,
+                        'note' => $change->note, 'author' => $change->by_client ? 'клиент' : $change->author,
                         'created_at' => $change->created_at,
                     ])->values(),
                 ];

@@ -54,14 +54,14 @@ try {
   for (const [field, value] of Object.entries({
     'Имя и фамилия': 'Тест Стендова', 'Телефон': '+70000000000', 'Изделие': garment,
     'Дата выдачи': '2031-05-14', 'Стоимость': '13000', 'Первый этап': '2000',
-    'Почта клиентки': 'stand-check@example.test',
+    'Почта клиента': 'stand-check@example.test',
   })) await admin.getByLabel(field).fill(value)
   await admin.getByLabel('Вид услуги').selectOption('pattern')
   await admin.getByText('Создать заказ').click()
   await admin.getByText(garment).click()
   const card = admin.locator('details[open]')
   await card.getByRole('button', { name: /Выставить счёт: этап 1/ }).click()
-  await card.getByText('Ждём оплату в кабинете клиентки').waitFor()
+  await card.getByText('Ждём оплату в кабинете клиента').waitFor()
   const order = (await queue(admin)).find(o => o.garment === garment)
   assert.deepEqual([order.billing.balance, order.billing.invoice.kind, order.billing.invoice.amount], [1300000, 'stage1', 200000])
 
