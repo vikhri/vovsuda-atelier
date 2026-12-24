@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Закрытый стенд ателье на виртуальном хостинге (Apache за nginx, cron, MySQL 8).
 # Запуск: bash <root>/stand.sh <root> <команда> (копия из текущего релиза).
-#   stand.sh <root> init                      каталоги, Basic Auth, .htaccess веб-корня (пароль Basic Auth из STDIN)
+#   stand.sh <root> init                      каталоги, .htaccess веб-корня (пароль Basic Auth из STDIN, если он включён)
+#   stand.sh <root> access                    применить BASIC_AUTH_USER из .env: пусто — вход без Basic Auth
 #   stand.sh <root> release <архив>           новый релиз: бэкап, миграции, переключение current
 #   stand.sh <root> rollback [<релиз>]        вернуть current на предыдущий или указанный релиз
 #   stand.sh <root> backup [<метка>]          БД + storage/app + .env в <root>/backups
@@ -48,17 +49,28 @@ counts() {
 webroot() { local w; w=$(envval ATELIER_WEBROOT); [[ -d $w ]] || die "нет веб-корня ATELIER_WEBROOT=$w"; printf '%s' "$w"; }
 site() { envval APP_URL; }
 
+# Защита сайта стенда по BASIC_AUTH_USER: задан — весь сайт за Basic Auth, пусто — открыт, но не индексируется.
+# Переписывает только начало своего .htaccess, копия правил магазина ниже не меняется.
 # Уведомления ЮKassa приходят без пароля стенда: открыт только POST на один адрес. Приложение их содержимому
 # не верит и спрашивает саму ЮKassa. THE_REQUEST не меняется при внутренней переадресации на index.php.
-allow_notify() {
+access() {
     local w; w=$(webroot)
-    grep -q 'atelier/yookassa' "$w/.htaccess" && return
     head -n1 "$w/.htaccess" | grep -q '^# Закрытый стенд' || die "в $w чужой .htaccess"
-    sed -e '1,6s|^Require valid-user$|<RequireAny>\nRequire valid-user\nRequire expr "%{THE_REQUEST} =~ m#^POST /atelier/yookassa HTTP/#"\n</RequireAny>|' \
-        "$w/.htaccess" > "$w/.htaccess.new"
-    grep -q 'atelier/yookassa' "$w/.htaccess.new" || { rm -f "$w/.htaccess.new"; die "не нашёл Require valid-user в $w/.htaccess"; }
+    if [[ -n $(envval BASIC_AUTH_USER) ]]; then
+        [[ -s $root/shared/htpasswd && -s $root/shared/netrc ]] || die "нет пароля Basic Auth, сначала init"
+        printf '%s\n' '# Закрытый стенд: весь сайт только по Basic Auth.' 'AuthType Basic' 'AuthName "VOVSUDA atelier stand"' \
+            "AuthUserFile $root/shared/htpasswd" '<RequireAny>' 'Require valid-user' \
+            'Require expr "%{THE_REQUEST} =~ m#^POST /atelier/yookassa HTTP/#"' '</RequireAny>' '' > "$w/.htaccess.new"
+    else
+        printf '%s\n' '# Закрытый стенд: вход без Basic Auth, в поиск не попадает.' \
+            'Header always set X-Robots-Tag "noindex, nofollow"' '' > "$w/.htaccess.new"
+    fi
+    sed -n '/^# Ниже копия /,$p' "$w/.htaccess" >> "$w/.htaccess.new"
     chmod 644 "$w/.htaccess.new" && mv -f "$w/.htaccess.new" "$w/.htaccess"
 }
+# Пароль для запросов к стенду, только если Basic Auth включён.
+auth=()
+if [[ -f $env_file && -n $(envval BASIC_AUTH_USER) ]]; then auth=(--netrc-file "$root/shared/netrc"); fi
 
 link_webroot() { # заглушка, .htaccess и ссылка на сборку в <webroot>/atelier
     local w; w=$(webroot)
@@ -87,28 +99,24 @@ init)
     mkdir -p "$root"/{releases,backups,state} "$root"/shared/storage/{app,logs} \
         "$root"/shared/storage/framework/{cache/data,views,sessions/staging}
     chmod 711 "$root" "$root/releases" "$root/shared"  # Apache читает код по полному пути, без листинга
-    user=$(envval BASIC_AUTH_USER); [[ -n $user ]] || die "нет BASIC_AUTH_USER"
-    IFS= read -r pass || [[ -n ${pass:-} ]] || die "пароль Basic Auth ожидается в STDIN"
-    [[ ${#pass} -ge 10 ]] || die "пароль Basic Auth короче 10 символов"
-    printf '%s\n' "$pass" | htpasswd -i -B -c "$root/shared/htpasswd" "$user" 2>/dev/null
-    chmod 644 "$root/shared/htpasswd"
-    host=$(site); host=${host#https://}
-    printf 'machine %s login %s password %s\n' "$host" "$user" "$pass" > "$root/shared/netrc"
+    user=$(envval BASIC_AUTH_USER)
+    if [[ -n $user ]]; then
+        IFS= read -r pass || [[ -n ${pass:-} ]] || die "пароль Basic Auth ожидается в STDIN"
+        [[ ${#pass} -ge 10 ]] || die "пароль Basic Auth короче 10 символов"
+        printf '%s\n' "$pass" | htpasswd -i -B -c "$root/shared/htpasswd" "$user" 2>/dev/null
+        chmod 644 "$root/shared/htpasswd"
+        host=$(site); host=${host#https://}
+        printf 'machine %s login %s password %s\n' "$host" "$user" "$pass" > "$root/shared/netrc"
+    fi
     shop=$(envval ATELIER_SHOP_HTACCESS)
     {
-        echo "# Закрытый стенд: весь сайт только по Basic Auth."
-        echo "AuthType Basic"
-        echo "AuthName \"VOVSUDA atelier stand\""
-        echo "AuthUserFile $root/shared/htpasswd"
-        echo "Require valid-user"
+        echo "# Закрытый стенд"
         if [[ -n $shop ]]; then
-            echo
             echo "# Ниже копия $shop от $(date +%F): проверяем, что правила Битрикса не перехватывают /atelier/."
             cat "$shop"
         fi
     } > "$w/.htaccess"
-    chmod 644 "$w/.htaccess"
-    allow_notify
+    access
     if [[ -n $shop ]]; then # вместо ядра Битрикса — заглушки, по которым видно, куда ушёл запрос
         mkdir -p "$w/bitrix"
         printf '<?php\nhttp_response_code(404);\nheader("Content-Type: text/plain");\necho "bitrix-urlrewrite-stub\\n";\n' > "$w/bitrix/urlrewrite.php"
@@ -138,11 +146,11 @@ release)
     "$php" "$dir/artisan" migrate --force
     ln -sfn "releases/$id" "$root/current.new" && mv -Tf "$root/current.new" "$root/current"
     link_webroot
-    allow_notify
+    access
     # PHP помнит прежний путь current до realpath_cache_ttl (120 с). Ждём, пока вход отдаёт сборку нового релиза.
     asset=$(grep -o '"file": *"assets/app-[^"]*\.js"' "$dir/public/atelier/build/manifest.json" | grep -o 'app-[^"]*\.js' | head -n1)
     for _ in $(seq 1 36); do
-        curl -s --max-time 10 --netrc-file "$root/shared/netrc" "$(site)/atelier/login" | grep -qF "$asset" && break
+        curl -s --max-time 10 ${auth[@]+"${auth[@]}"} "$(site)/atelier/login" | grep -qF "$asset" && break
         sleep 5
     done
     # Новый файл через mv: bash дочитывает работающий скрипт по ходу выполнения.
@@ -152,6 +160,12 @@ release)
         if [[ $root/releases/$old != "$(readlink -f "$root/current")" ]]; then rm -rf "${root:?}/releases/$old"; fi
     done
     say "release: current -> $id"
+    ;;
+
+access)
+    need_env
+    access
+    say "access: Basic Auth $([[ ${#auth[@]} -gt 0 ]] && echo включён || echo выключен)"
     ;;
 
 rollback)
@@ -213,7 +227,7 @@ monitor)
     state=$root/state/down
     mail() { printf 'From: %s\nTo: %s\nSubject: %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n' \
         "$from" "$to" "$1" "$2" | /usr/sbin/sendmail -t -i; }
-    if body=$(curl -sS --max-time 20 --netrc-file "$root/shared/netrc" "$url" 2>&1) && [[ $body == ok ]]; then
+    if body=$(curl -sS --max-time 20 ${auth[@]+"${auth[@]}"} "$url" 2>&1) && [[ $body == ok ]]; then
         if [[ -f $state ]]; then
             mail "Ателье, стенд: снова доступен" "$url отвечает ok с $(date '+%F %T'). Был недоступен с $(cat "$state")."
             rm -f "$state"
@@ -232,7 +246,7 @@ monitor)
 
 check)
     need_env
-    base=$(site); auth=(--netrc-file "$root/shared/netrc"); fails=0
+    base=$(site); fails=0
     get() { curl -s --path-as-is --max-time 20 "$@"; }
     code() { get -o /dev/null -w '%{http_code}' "$@"; }
     expect() { # <что> <ожидается> <получено>
@@ -240,22 +254,27 @@ check)
         printf '%-4s %-40s ждём %-24s есть %s\n' "$mark" "$1" "$2" "$3"
     }
     echo "== стенд $base"
-    expect "/atelier/login без Basic Auth" 401 "$(code "$base/atelier/login")"
-    # Без пароля открыт только POST уведомлений ЮKassa.
     expect "POST /atelier/yookassa без Basic Auth" 200 "$(code -X POST -H 'Content-Type: application/json' -d '{}' "$base/atelier/yookassa")"
-    expect "GET /atelier/yookassa без Basic Auth" 401 "$(code "$base/atelier/yookassa")"
-    expect "POST /atelier/login без Basic Auth" 401 "$(code -X POST -d 'x=1' "$base/atelier/login")"
+    if [[ ${#auth[@]} -gt 0 ]]; then # с Basic Auth без пароля открыт только POST уведомлений ЮKassa
+        expect "/atelier/login без Basic Auth" 401 "$(code "$base/atelier/login")"
+        expect "GET /atelier/yookassa без Basic Auth" 401 "$(code "$base/atelier/yookassa")"
+        expect "POST /atelier/login без Basic Auth" 401 "$(code -X POST -d 'x=1' "$base/atelier/login")"
+    else
+        expect "запрет индексации" "noindex, nofollow" \
+            "$(get -o /dev/null -D - "$base/atelier/login" | tr -d '\r' | sed -n 's/^x-robots-tag: //Ip')"
+        expect "POST /atelier/login без CSRF" 419 "$(code -X POST -d 'x=1' "$base/atelier/login")"
+    fi
     expect "http://…/atelier/login" 301 "$(code "${base/https:/http:}/atelier/login")"
     for spec in /atelier:301 /atelier/:302 /atelier/login:200 /atelier/zayavka:200 /atelier/kabinet:302 /atelier/kabinet/vhod:200 /atelier/oplata:200 /atelier/up:200 /atelier/nope:404 \
         /atelier/build/manifest.json:404 /atelier/index.php:404 /atelier/../composer.json:403 /catalog/:404 /:403; do
-        expect "${spec%:*}" "${spec##*:}" "$(code "${auth[@]}" "$base${spec%:*}")"
+        expect "${spec%:*}" "${spec##*:}" "$(code ${auth[@]+"${auth[@]}"} "$base${spec%:*}")"
     done
-    expect "/atelier/ → куда" "$base/atelier/login" "$(get -o /dev/null -w '%{redirect_url}' "${auth[@]}" "$base/atelier/")"
-    expect "/atelier/up тело" ok "$(get "${auth[@]}" "$base/atelier/up")"
-    expect "/catalog/ тело (заглушка Битрикса)" bitrix-urlrewrite-stub "$(get "${auth[@]}" "$base/catalog/")"
-    asset=$(get "${auth[@]}" "$base/atelier/login" | grep -o '/atelier/build/assets/[^"]*\.js' | head -n1)
-    expect "${asset:-ссылка на js}" 200 "$(code "${auth[@]}" "$base$asset")"
-    cookies=$(get -o /dev/null -D - "${auth[@]}" "$base/atelier/login" | grep -i '^set-cookie' | tr -d '\r')
+    expect "/atelier/ → куда" "$base/atelier/login" "$(get -o /dev/null -w '%{redirect_url}' ${auth[@]+"${auth[@]}"} "$base/atelier/")"
+    expect "/atelier/up тело" ok "$(get ${auth[@]+"${auth[@]}"} "$base/atelier/up")"
+    expect "/catalog/ тело (заглушка Битрикса)" bitrix-urlrewrite-stub "$(get ${auth[@]+"${auth[@]}"} "$base/catalog/")"
+    asset=$(get ${auth[@]+"${auth[@]}"} "$base/atelier/login" | grep -o '/atelier/build/assets/[^"]*\.js' | head -n1)
+    expect "${asset:-ссылка на js}" 200 "$(code ${auth[@]+"${auth[@]}"} "$base$asset")"
+    cookies=$(get -o /dev/null -D - ${auth[@]+"${auth[@]}"} "$base/atelier/login" | grep -i '^set-cookie' | tr -d '\r')
     for name in vovsuda_atelier_staging vovsuda_atelier_xsrf_staging; do
         line=$(grep -i "^set-cookie: $name=" <<< "$cookies" || true)
         attrs=$(grep -oiE 'path=/atelier;|secure|samesite=strict' <<< "$line" | tr '[:upper:]' '[:lower:]' | sort -u | tr '\n' ' ')

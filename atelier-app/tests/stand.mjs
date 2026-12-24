@@ -1,8 +1,8 @@
-// Дымовая проверка закрытого стенда в браузере: Basic Auth, вход обеих ролей, заказ и счёт (без оплаты),
+// Дымовая проверка закрытого стенда в браузере: Basic Auth, если включён, вход обеих ролей, заказ и счёт (без оплаты),
 // выдача мастеру без финансов, раздел «Сотрудники» только у администратора, заявка с формы с файлом,
 // страница входа в кабинет клиентки (без отправки письма), cookie, выход.
 // Создаёт один синтетический заказ и одну заявку.
-//   STAND_URL=https://… STAND_BASIC=user:pass STAND_ADMIN=email:pass STAND_MASTER=email:pass node tests/stand.mjs
+//   STAND_URL=https://… [STAND_BASIC=user:pass] STAND_ADMIN=email:pass STAND_MASTER=email:pass node tests/stand.mjs
 import { chromium } from 'playwright'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -15,17 +15,18 @@ const pair = name => {
 }
 const origin = new URL(process.env.STAND_URL ?? '').origin
 const base = origin + '/atelier'
-const [username, password] = pair('STAND_BASIC')
+const [username, password] = process.env.STAND_BASIC ? pair('STAND_BASIC') : []
+const httpCredentials = username ? { username, password } : undefined
 const accounts = { admin: pair('STAND_ADMIN'), master: pair('STAND_MASTER') }
 
 const browser = await chromium.launch(process.platform === 'win32' ? { channel: 'msedge' } : {})
 try {
   const anonymous = await browser.newContext()
-  assert.equal((await anonymous.request.get(base + '/login')).status(), 401)
+  assert.equal((await anonymous.request.get(base + '/login')).status(), username ? 401 : 200)
   await anonymous.close()
 
   const login = async role => {
-    const context = await browser.newContext({ httpCredentials: { username, password }, viewport: { width: 360, height: 800 } })
+    const context = await browser.newContext({ httpCredentials, viewport: { width: 360, height: 800 } })
     const page = await context.newPage()
     page.setDefaultTimeout(15000)
     page.on('pageerror', error => { throw error })
@@ -65,8 +66,8 @@ try {
   const order = (await queue(admin)).find(o => o.garment === garment)
   assert.deepEqual([order.billing.balance, order.billing.invoice.kind, order.billing.invoice.amount], [1300000, 'stage1', 200000])
 
-  // Заявка с формы гостем (за Basic Auth стенда): файл, подтверждение, заявка и вложение у администратора.
-  const guestContext = await browser.newContext({ httpCredentials: { username, password }, viewport: { width: 360, height: 800 } })
+  // Заявка с формы гостем: файл, подтверждение, заявка и вложение у администратора.
+  const guestContext = await browser.newContext({ httpCredentials, viewport: { width: 360, height: 800 } })
   const guest = await guestContext.newPage()
   guest.setDefaultTimeout(15000)
   await guest.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
@@ -118,7 +119,7 @@ try {
   await master.getByText('Выйти').click()
   await master.waitForURL(base + '/login')
   assert.equal((await master.request.get(base + '/', { maxRedirects: 0 })).status(), 302)
-  console.log('OK stand: basic auth, admin and master login, order and invoice, master without finance, staff section admin only, request form with file, client cabinet login page, cookies, logout:', garment)
+  console.log('OK stand: access, admin and master login, order and invoice, master without finance, staff section admin only, request form with file, client cabinet login page, cookies, logout:', garment)
 } catch (error) {
   for (const [i, page] of browser.contexts().flatMap(c => c.pages()).entries()) {
     await page.screenshot({ path: `stand-failure-${i}.png` }).catch(() => {})
