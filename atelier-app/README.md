@@ -29,7 +29,7 @@ php -d upload_max_filesize=10M -d post_max_size=60M -S 127.0.0.1:8123 -t public 
 
 ## Главная и оформление
 
-Образец оформления — `prototype-2/index.html` в корне репозитория. Экраны переносятся по очереди (#36–#42): общая основа лежит в `resources/style.css`, ещё не перенесённые экраны обёрнуты в `.old` и живут на `resources/old.css`. Перенесённые обёрнуты в `.at` (`resources/atelier.css`). Шапка и подвал экранов клиента со ссылкой на vovsuda.com — в `ClientShell.vue`; полные шапка и подвал сайта только на главной.
+Образец оформления — `prototype-2/index.html` в корне репозитория. Общая основа лежит в `resources/style.css`, экраны обёрнуты в `.at` (`resources/atelier.css`). Страницы ошибок и возврата с оплаты работают без Vue: `resources/views/service.blade.php`, `resources/views/errors/` и `resources/service.css`. Шапка и подвал экранов клиента со ссылкой на vovsuda.com — в `ClientShell.vue`; полные шапка и подвал сайта только на главной.
 
 `/atelier/` — главная ателье, без входа. Очередь сотрудников — `/atelier/orders`.
 
