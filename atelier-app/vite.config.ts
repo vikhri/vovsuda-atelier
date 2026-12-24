@@ -8,6 +8,6 @@ export default defineConfig({
   build: {
     outDir: 'public/atelier/build',
     manifest: 'manifest.json',
-    rollupOptions: { input: 'resources/app.ts' },
+    rollupOptions: { input: ['resources/app.ts', 'resources/service.css'] },
   },
 })
