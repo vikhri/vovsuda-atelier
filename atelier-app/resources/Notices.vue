@@ -8,7 +8,7 @@ const titles = { sent: 'отправлено', sending: 'отправляетс�
 </script>
 
 <template>
-  <ol v-if="notices.length" class="history" aria-label="Письма клиентке">
+  <ol v-if="notices.length" class="history" aria-label="Письма клиенту">
     <li v-for="notice in notices" :key="notice.id">
       <time :datetime="notice.at">{{ changedAt(notice.at) }}</time>
       {{ notice.title }} · {{ titles[notice.state] }}{{ notice.to ? ' · ' + notice.to : '' }}

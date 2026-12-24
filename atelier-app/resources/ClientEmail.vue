@@ -25,9 +25,9 @@ function save() {
       <b v-if="!editing">{{ email || 'не указана' }}</b>
       <button v-if="!editing" type="button" class="link" @click="edit">Изменить</button>
     </div>
-    <p v-if="!email && !editing" class="history">Без почты клиентка не увидит заказ в кабинете</p>
+    <p v-if="!email && !editing" class="history">Без почты заказ не появится в кабинете</p>
     <form v-if="editing" @submit.prevent="save">
-      <label>Почта клиентки<input v-model="form.email" type="email" autocomplete="off"></label>
+      <label>Почта клиента<input v-model="form.email" type="email" autocomplete="off"></label>
       <span v-if="form.hasErrors" role="alert">Проверьте почту</span>
       <button :disabled="form.processing">Сохранить</button>
     </form>

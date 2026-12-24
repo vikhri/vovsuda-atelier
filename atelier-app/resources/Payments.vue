@@ -63,7 +63,7 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
     <template v-if="billing.staged">
       <div class="row">Этап 1, до начала работы <b>{{ money(billing.deposit) }}</b></div>
       <div class="row">Этап 2, до выдачи <b>{{ money(billing.price - billing.deposit) }}</b></div>
-      <p class="history">{{ billing.terms_at ? 'Условия подтверждены ' + changedAt(billing.terms_at) : 'Условия клиентка ещё не подтвердила' }}</p>
+      <p class="history">{{ billing.terms_at ? 'Условия подтверждены ' + changedAt(billing.terms_at) : 'Условия ещё не подтверждены' }}</p>
     </template>
     <div v-if="billing.delivery" class="row">Доставка <b>{{ money(billing.delivery) }}</b></div>
     <div v-for="payment in billing.payments" :key="payment.uuid" class="row paid">
@@ -89,7 +89,7 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
         <template v-if="manual">Внесённые вручную {{ money(manual) }} через ЮKassa вернуть нельзя.</template></p>
       <label>Удержать, ₽ · если вернуть всё, поставьте 0
         <input v-model="refund.withheld" inputmode="decimal" required></label>
-      <label>Расчёт удержания · его увидит клиентка
+      <label>Расчёт удержания · его увидит клиент
         <textarea v-model="refund.reason" rows="3" maxlength="1000" required
           placeholder="Например: ткань 3 000 ₽, лекала 2 000 ₽"></textarea></label>
       <p v-if="refund.hasErrors" role="alert">{{ refund.errors.withheld || refund.errors.reason || 'Обновите очередь' }}</p>
@@ -101,11 +101,11 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
       <div class="row">Счёт: {{ KIND[billing.invoice.kind] }} <b>{{ money(billing.invoice.amount) }}</b></div>
       <p class="history">
         <template v-if="billing.invoice.delivery && billing.invoice.kind !== 'delivery'">Вместе с доставкой {{ money(billing.invoice.delivery) }}. </template>
-        {{ billing.invoice.paying ? 'Клиентка начала оплату' : 'Ждём оплату в кабинете клиентки' }}</p>
+        {{ billing.invoice.paying ? 'Оплата начата' : 'Ждём оплату в кабинете клиента' }}</p>
       <button v-if="!billing.invoice.paying" type="button" class="link" :disabled="act.processing" @click="revoke">Отозвать счёт</button>
     </template>
     <p v-else-if="billing.offer?.reason" class="history">{{ billing.offer.reason }}</p>
-    <p v-else-if="billing.offer && !email" class="history">Чтобы выставить счёт, укажите почту клиентки</p>
+    <p v-else-if="billing.offer && !email" class="history">Чтобы выставить счёт, укажите почту клиента</p>
     <form v-else-if="billing.offer" @submit.prevent="send">
       <label v-if="askDelivery">Доставка, ₽<input v-model="bill.delivery" inputmode="decimal" required></label>
       <button :disabled="bill.processing">Выставить счёт: {{ KIND[billing.offer.kind!] }}{{ billing.offer.work
@@ -120,7 +120,7 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
     <form v-if="editing && billing.can_cancel && !billing.invoice" @submit.prevent="savePrice">
       <label>Новая стоимость, ₽<input v-model="price.price" inputmode="decimal" required></label>
       <label v-if="!repair">Из неё первый этап, ₽<input v-model="price.deposit" inputmode="decimal" required></label>
-      <p v-if="!repair" class="history">Клиентка подтвердит условия с новой ценой заново.</p>
+      <p v-if="!repair" class="history">Условия с новой ценой нужно будет подтвердить заново.</p>
       <p v-if="price.hasErrors" role="alert">{{ price.errors.price || price.errors.deposit }}</p>
       <button :disabled="price.processing">Сохранить цену</button>
     </form>

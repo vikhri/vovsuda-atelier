@@ -127,7 +127,7 @@ onUnmounted(() => clearTimeout(timer))
             <h3>Условия заказа</h3>
             <p class="text">{{ order.terms }}</p>
             <label class="choice"><input v-model="agreed[order.id]" type="checkbox" required>
-              <span>Согласна с условиями</span></label>
+              <span>Согласен(на) с условиями</span></label>
           </template>
           <button :disabled="pay.processing">{{ order.invoice.started ? 'Продолжить оплату' : 'Оплатить' }} {{ money(order.invoice.amount) }}</button>
         </form>

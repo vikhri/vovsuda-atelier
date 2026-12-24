@@ -43,7 +43,7 @@ class BillingController
                 Orders::reject('invoice', 'Сумма изменилась, обновите очередь');
             }
             if ($order->email === null) {
-                Orders::reject('invoice', 'Сначала укажите почту: счёт клиентка увидит в кабинете');
+                Orders::reject('invoice', 'Сначала укажите почту: счёт появится в кабинете клиента');
             }
             if ($next['delivery'] > 0 && $order->handover_method !== 'delivery') {
                 Orders::reject('invoice', 'Для доставки выберите способ получения «Доставка»');

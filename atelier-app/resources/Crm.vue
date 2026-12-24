@@ -7,7 +7,7 @@ const retry = useForm({})
 const choice = useForm({ customer: null as number | null })
 const titles = {
   sent: 'Передан', waiting: 'Ждёт отправки', retry: 'Не отправлен, повторим сами',
-  failed: 'Не принят', choice: 'Нужно выбрать клиентку', none: 'Не передаётся',
+  failed: 'Не принят', choice: 'Нужно выбрать клиента', none: 'Не передаётся',
 }
 const url = () => '/atelier/orders/' + props.id + '/crm/'
 function choose(customer: number | null) {
@@ -26,12 +26,12 @@ function choose(customer: number | null) {
     <button v-if="crm.state === 'retry' || crm.state === 'failed'" type="button" class="outline"
       :disabled="retry.processing" @click="retry.post(url() + 'retry', { preserveScroll: true })">Повторить</button>
     <template v-if="crm.state === 'choice'">
-      <p>В CRM несколько клиенток с таким телефоном или почтой. Чей это заказ?</p>
+      <p>В CRM несколько клиентов с таким телефоном или почтой. Чей это заказ?</p>
       <div class="moves">
         <button v-for="customer in crm.candidates" :key="customer.id" type="button" class="outline"
           :disabled="choice.processing" @click="choose(customer.id)">
           {{ [customer.name || 'Без имени', ...customer.phones, customer.email].filter(Boolean).join(' · ') }}</button>
-        <button type="button" class="link" :disabled="choice.processing" @click="choose(null)">Завести новую клиентку</button>
+        <button type="button" class="link" :disabled="choice.processing" @click="choose(null)">Завести нового клиента</button>
         <span v-if="choice.errors.customer" role="alert">{{ choice.errors.customer }}</span>
       </div>
     </template>

@@ -142,7 +142,7 @@ function save() {
           :inputmode="key === 'price' || key === 'deposit' ? 'decimal' : undefined">
         <span v-if="form.errors[key]" role="alert">Проверьте поле «{{ title }}»{{ /^[А-Я]/.test(form.errors[key]!) ? '. ' + form.errors[key] : '' }}</span>
       </label>
-      <label class="wide">Почта клиентки · для входа в кабинет
+      <label class="wide">Почта клиента · для входа в кабинет
         <input v-model="form.email" type="email" autocomplete="off">
         <span v-if="form.errors.email" role="alert">Проверьте почту</span>
       </label>
@@ -153,8 +153,8 @@ function save() {
       <label class="wide">Заметки для мастера · без сумм
         <textarea v-model="form.notes" rows="3" maxlength="2000"></textarea>
       </label>
-      <p class="wide">{{ form.service === 'repair' ? 'Ремонт клиентка оплачивает целиком, когда вещь готова.'
-        : 'Первый этап клиентка оплачивает до начала работы, остальное — до выдачи. Обычно пополам.' }} Счёт выставите в карточке заказа.</p>
+      <p class="wide">{{ form.service === 'repair' ? 'Ремонт оплачивается целиком, когда вещь готова.'
+        : 'Первый этап оплачивается до начала работы, остальное — до выдачи. Обычно пополам.' }} Счёт выставите в карточке заказа.</p>
       <button :disabled="form.processing">Создать заказ</button>
     </form>
     <template v-else>
@@ -171,7 +171,7 @@ function save() {
           <strong>{{ order.garment }}</strong>
           <span v-if="next(order)" class="next" :class="{ alert: order.attention || order.billing?.refunds.some(r => r.state === 'failed') }">{{ next(order) }}</span>
           <span v-if="order.crm && ['failed', 'choice'].includes(order.crm.state)" class="next alert">
-            {{ order.crm.state === 'choice' ? 'RetailCRM: выбрать клиентку' : 'Не передан в RetailCRM' }}</span>
+            {{ order.crm.state === 'choice' ? 'RetailCRM: выбрать клиента' : 'Не передан в RetailCRM' }}</span>
           <span v-if="order.notices?.some(n => n.state === 'failed')" class="next alert">Письмо не отправлено</span>
           <span>{{ order.customer }}</span>
         </summary>
@@ -183,7 +183,7 @@ function save() {
         <Files :files="order.attachments" />
         <section class="stage">
           <div class="row">Стадия <b>{{ stage(order.stage) }}</b></div>
-          <p v-if="order.frozen" class="history">{{ order.cancelled ? 'Заказ отменён' : 'Изделие у клиентки или в доставке' }}, стадия закрыта</p>
+          <p v-if="order.frozen" class="history">{{ order.cancelled ? 'Заказ отменён' : 'Изделие у клиента или в доставке' }}, стадия закрыта</p>
           <Stage :id="order.id" :stage="order.stage" :moves="order.moves" :undo="order.undo" :stages="stages" />
           <ol class="history" aria-label="История стадий">
             <li v-for="(change, index) in order.history" :key="index">
