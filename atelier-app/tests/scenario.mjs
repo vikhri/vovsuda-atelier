@@ -262,6 +262,12 @@ try {
   await row(master, initial).click()
   assert.equal((await master.request.get(base + '/orders/999999')).status(), 404)
   for (const url of ['/orders/new', '/requests/1']) assert.equal((await master.request.get(base + url)).status(), 403)
+  // Страницы ошибок оформлены и на русском; кнопка возвращает в свой раздел.
+  for (const [url, title] of [['/orders/999999', 'Страница не найдена'], ['/staff', 'Этот раздел вам недоступен']]) {
+    const page = await (await master.request.get(base + url)).text()
+    assert(page.includes('<h1>' + title + '</h1>') && page.includes('href="/atelier/orders">К очереди'))
+    assert(!/Not Found|Forbidden|другой почтой/.test(page))
+  }
   await masterCard.getByText('Проверить рукав').waitFor()
   assert.equal(await masterCard.locator('.acard-head .tag').textContent(), 'Готово к выдаче')
   await moveTo(master, 'Вернуть в «Вносим правки»', 5)
@@ -836,6 +842,8 @@ try {
   await client.waitForURL(base + '/kabinet/orders/' + ownOrder.id)
   await client.getByText('Первая примерка — ателье предлагает время').waitFor()
   assert.equal((await client.request.get(base + '/kabinet/orders/' + otherOrder.id)).status(), 404)
+  const missing = await (await client.request.get(base + '/kabinet/orders/' + otherOrder.id)).text()
+  assert(missing.includes('<h1>Страница не найдена</h1>') && missing.includes('href="/atelier/kabinet">К моим заказам'))
   assert.equal((await client.request.get(base + '/kabinet/orders/' + otherOrder.id + '/photo')).status(), 404)
   assert.equal((await client.request.get(base + '/kabinet/orders/' + ownOrder.id + '/photo')).status(), 404)
   const orderPage = await (await client.request.get(base + '/kabinet/orders/' + ownOrder.id)).text()
@@ -882,6 +890,8 @@ try {
     assert.equal(await webhook({ id: kassa.payments.at(-1).id, status: 'succeeded', paid: true }), 200)
     assert.equal((await mineOrder()).balance, 2000000)
     // Клиентка ушла со страницы, не заплатив: пока идёт проверка, кнопка ведёт на тот же платёж.
+    const back = await (await client.request.get(base + '/oplata')).text()
+    assert(back.includes('<h1>Возвращаемся в кабинет</h1>') && back.includes('href="/atelier/kabinet?oplata=1">Открыть кабинет'))
     await client.goto(base + '/oplata')
     await client.waitForURL(base + '/kabinet/orders/' + id + '**')
     await client.getByRole('button', { name: /^Продолжить оплату/ }).click()
