@@ -1049,6 +1049,12 @@ try {
       assert.deepEqual([returned.refunds[0].state, returned.refunds[0].amount, returned.refunds[0].withheld, returned.refundable, returned.can_restore],
         ['done', 2950000, 500000, 500000, false])
       await sync()
+      // Форма повторного возврата спрятана за ссылкой: удержанное не вернуть случайно.
+      await admin.goto(base + '/')
+      await admin.getByText(order.garment, { exact: true }).click()
+      assert.equal(await admin.locator('details[open]').getByLabel('Удержать').count(), 0)
+      await admin.locator('details[open]').getByRole('button', { name: 'Вернуть ещё' }).click()
+      await admin.locator('details[open]').getByLabel('Удержать').waitFor()
       assert.equal(inCrm(order)[0].status, 'cancel-other')
       assert.deepEqual(records(order), [[5000, 'paid'], [17500, 'returned'], [12000, 'returned']])
       // Вещь отдали: в CRM заказ остаётся отменённым.
@@ -1180,6 +1186,36 @@ try {
     const bodyText = qp(mails(billed.email).at(-1)).replace(/\u00a0/g, ' ')
     assert(bodyText.includes(`Мы выставили счёт по заказу № ${billed.id} (${billed.garment}): 100 ₽, вся стоимость.`), bodyText)
     assert(!subjects(order.email).some(s => s.startsWith('Счёт')))
+
+    // Возврат: письмо, когда вернулись все части, с удержанием и расчётом. О повторном — «ещё» и общая сумма.
+    const refunded = await place('refund', { service: 'pattern', price: '300', deposit: '200' })
+    await settle(refunded.id)
+    await settle(refunded.id)
+    assert.equal(await post(admin, '/orders/' + refunded.id + '/cancel', { reason: 'Клиентка передумала' }), 302)
+    await notify(later())
+    const early = mails(refunded.email).length
+    const giveBack = async (withheld, reason) => post(admin, '/orders/' + refunded.id + '/refunds',
+      { withheld, available: (await billing(refunded.id)).refundable, reason })
+    const body = () => qp(mails(refunded.email).at(-1)).replace(/\u00a0/g, ' ').replace(/\r\n/g, '\n')
+    kassa.refund = 'pending'
+    assert.equal(await giveBack('50', 'Ткань 30 ₽, лекала 20 ₽.'), 302)
+    const [first, second] = kassa.refunds.slice(-2)
+    first.status = second.status = 'succeeded'
+    assert.equal(await webhook(first, 'refund.succeeded'), 200)
+    await notify(later())
+    assert.equal(mails(refunded.email).length, early)
+    assert.equal(await webhook(second, 'refund.succeeded'), 200)
+    await notify()
+    await notify(later())
+    assert.deepEqual(subjects(refunded.email).slice(early), ['Возврат по заказу № ' + refunded.id])
+    assert(body().includes(`(${refunded.garment}) отменён, мы вернули 250 ₽. Они придут тем же`), body())
+    assert(body().includes('Удержали 50 ₽. Расчёт: Ткань 30 ₽, лекала 20 ₽.\n'), body())
+    assert(body().includes('Если есть вопросы по расчёту, пожалуйста, позвоните нам: +7 916 793-52-08.'), body())
+    kassa.refund = 'succeeded'
+    assert.equal(await giveBack('0', 'Возвращаем остаток'), 302)
+    await notify()
+    assert.equal(mails(refunded.email).length, early + 2)
+    assert(body().includes('мы вернули ещё 50 ₽, всего 300 ₽. Деньги придут') && body().includes('Из оплаты ничего не удержали.'), body())
 
     // Встреча: предложение, перенос до письма и после, подтверждение, напоминание накануне.
     const visit = await place('meeting', { service: 'pattern', deposit: '50', no_telegram: true })
