@@ -160,7 +160,7 @@ class ClientController
                         'n' => $m->status === 'noshow' ? null : ++$number,
                         'wish' => $m->status === 'reschedule' ? $wishes->get($m->id)?->note : null,
                         'actions' => $frozen ? [] : array_values(array_intersect(self::ACTIONS,
-                            Fittings::actions($m->status, true))),
+                            Fittings::actions($m->status))),
                     ])->values(),
                 ];
             })->values(),

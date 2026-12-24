@@ -82,7 +82,7 @@ class OrderController
                     'n' => $meeting->status === 'noshow' ? null : ++$number,
                     'outcome' => $meeting->outcome, 'decision' => $meeting->decision,
                     'outcome_author' => $meeting->outcome_author, 'outcome_at' => $meeting->outcome_at,
-                    'actions' => $frozen ? [] : Fittings::actions($meeting->status, $admin),
+                    'actions' => $frozen ? [] : Fittings::actions($meeting->status),
                     'decisions' => !$frozen && $meeting->status === 'held' && $meeting->outcome === null
                         ? Fittings::decisions($order->service, $order->stage) : [],
                     'history' => $meetingChanges->get($meeting->id, collect())->map(fn ($change) => [
@@ -92,7 +92,7 @@ class OrderController
                     ])->values(),
                 ];
             })->values();
-            $order->can_meet = $admin && !$frozen && !$pending;
+            $order->can_meet = !$frozen && !$pending;
             $order->attention = match (true) {
                 $order->cancelled_at !== null => null,
                 $own->contains('status', 'reschedule') => 'reschedule',
@@ -109,7 +109,7 @@ class OrderController
                 'awaiting_payment' => $ready && !$settled && $order->handover_state === null,
                 'method' => $order->handover_method, 'state' => $order->handover_state,
                 'inbound' => $order->inbound_state,
-                'marks' => Handover::marks($order, $admin, $ready && $settled),
+                'marks' => Handover::marks($order, $ready && $settled),
                 'undo' => ['handover_state' => $undoReceipt('handover_state'), 'inbound_state' => $undoReceipt('inbound_state')],
                 'history' => $log->map(fn ($change) => [
                     'field' => $change->field, 'from' => $change->from_value, 'to' => $change->to_value,

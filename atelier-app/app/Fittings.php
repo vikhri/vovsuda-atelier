@@ -20,13 +20,13 @@ final class Fittings
     /** Встреча открыта, пока не отмечено «Состоялась» или «Неявка». */
     public const OPEN = ['proposed', 'confirmed', 'reschedule'];
 
-    /** Действие => [из состояний, в состояние, может ли мастер]. */
+    /** Действие => [из состояний, в состояние]. Доступны и администратору, и мастеру (#13). */
     public const ACTIONS = [
-        'confirm' => [['proposed'], 'confirmed', false],
-        'request' => [['proposed', 'confirmed'], 'reschedule', false],
-        'move' => [['proposed', 'confirmed', 'reschedule'], 'proposed', false],
-        'held' => [['confirmed'], 'held', true],
-        'noshow' => [['confirmed'], 'noshow', true],
+        'confirm' => [['proposed'], 'confirmed'],
+        'request' => [['proposed', 'confirmed'], 'reschedule'],
+        'move' => [['proposed', 'confirmed', 'reschedule'], 'proposed'],
+        'held' => [['confirmed'], 'held'],
+        'noshow' => [['confirmed'], 'noshow'],
     ];
 
     /** Решение после примерки => стадия. */
@@ -36,10 +36,9 @@ final class Fittings
     ];
 
     /** @return list<string> */
-    public static function actions(string $status, bool $admin): array
+    public static function actions(string $status): array
     {
-        return array_keys(array_filter(self::ACTIONS,
-            fn ($rule) => in_array($status, $rule[0], true) && ($admin || $rule[2])));
+        return array_keys(array_filter(self::ACTIONS, fn ($rule) => in_array($status, $rule[0], true)));
     }
 
     /**

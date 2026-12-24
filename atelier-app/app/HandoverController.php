@@ -19,10 +19,10 @@ class HandoverController
 
     public function mark(Request $request, int $id)
     {
+        abort_unless($request->user()->canMoveStages(), 403);
         $mark = $request->validate(['mark' => ['required', 'string', Rule::in(array_keys(Handover::MARKS))]])['mark'];
-        [$field, $method, $from, $to, $master, $needsReady] = Handover::MARKS[$mark];
+        [$field, $method, $from, $to, $needsReady] = Handover::MARKS[$mark];
         $user = $request->user();
-        abort_unless($user->isAdmin() || ($master && $user->role === 'master'), 403);
 
         DB::transaction(function () use ($user, $id, $mark, $field, $method, $from, $to, $needsReady) {
             $order = Orders::lock($id);
