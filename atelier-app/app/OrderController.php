@@ -6,15 +6,14 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class OrderController
 {
-    private const MONEY = ['required', 'string', 'regex:/^\d{1,8}([.,]\d{1,2})?$/D'];
+    public const MONEY = ['required', 'string', 'regex:/^\d{1,8}([.,]\d{1,2})?$/D'];
 
-    private function kopecks(string $value): int
+    public static function kopecks(string $value): int
     {
         [$rubles, $fraction] = array_pad(preg_split('/[.,]/', $value), 2, '');
         return (int) $rubles * 100 + (int) str_pad($fraction, 2, '0');
@@ -27,14 +26,16 @@ class OrderController
 
         $query = DB::table('orders')
             ->select('id', 'customer', 'phone', 'garment', 'service', 'stage', 'due', 'notes',
-                'handover_method', 'handover_state', 'inbound_state')
+                'handover_method', 'handover_state', 'inbound_state', 'cancelled_at', 'price', 'deposit', 'delivery_price')
             ->orderBy('due')->orderByDesc('id');
 
         if ($admin) {
             // Почта — ключ кабинета клиентки, мастеру не передаётся.
-            $query->addSelect('price', 'deposit', 'shipment', 'email', 'no_telegram');
+            $query->addSelect('shipment', 'email', 'no_telegram');
         }
         $orders = $query->get();
+        $payments = DB::table('payments')->orderBy('created_at')
+            ->get(['order_id', 'uuid', 'amount', 'created_at', 'yookassa_id'])->groupBy('order_id');
         $history = DB::table('order_stage_changes')
             ->join('employees', 'employees.id', '=', 'order_stage_changes.created_by')
             ->select('order_stage_changes.id', 'order_id', 'from_stage', 'to_stage', 'reverts_id',
@@ -56,8 +57,11 @@ class OrderController
             ->when(!$admin, fn ($q) => $q->where('field', '!=', 'shipment'))
             ->orderBy('order_handover_changes.id')->get()->groupBy('order_id');
 
+        $calc = $admin ? Billing::load($orders) : null;
         foreach ($orders as $order) {
-            $frozen = Handover::frozen($order);
+            $frozen = Orders::closed($order);
+            $paid = (int) $payments->get($order->id, collect())->sum('amount');
+            $settled = Billing::settled($order, $paid);
             $changes = $history->get($order->id, collect());
             $undo = $frozen ? null : Workflow::undoable($changes);
             $order->moves = $frozen ? [] : Workflow::moves($order->service, $order->stage);
@@ -90,6 +94,7 @@ class OrderController
             })->values();
             $order->can_meet = $admin && !$frozen && !$pending;
             $order->attention = match (true) {
+                $order->cancelled_at !== null => null,
                 $own->contains('status', 'reschedule') => 'reschedule',
                 $own->contains(fn ($m) => $m->status === 'held' && $m->outcome === null) => 'outcome',
                 default => null,
@@ -98,10 +103,13 @@ class OrderController
             $log = $receipt->get($order->id, collect());
             $undoReceipt = fn (string $field) => $admin && ($top = Handover::undoable($log, $field))
                 ? ['id' => $top->id, 'to' => $top->from_value] : null;
+            $ready = Orders::ready($order, $own);
             $order->handover = [
+                // Мастеру — только сам факт, без сумм.
+                'awaiting_payment' => $ready && !$settled && $order->handover_state === null,
                 'method' => $order->handover_method, 'state' => $order->handover_state,
                 'inbound' => $order->inbound_state,
-                'marks' => Handover::marks($order, $admin, Orders::ready($order, $own)),
+                'marks' => Handover::marks($order, $admin, $ready && $settled),
                 'undo' => ['handover_state' => $undoReceipt('handover_state'), 'inbound_state' => $undoReceipt('inbound_state')],
                 'history' => $log->map(fn ($change) => [
                     'field' => $change->field, 'from' => $change->from_value, 'to' => $change->to_value,
@@ -109,7 +117,12 @@ class OrderController
                     'author' => $change->author, 'created_at' => $change->created_at,
                 ])->values(),
             ] + ($admin ? ['shipment' => $order->shipment] : []);
-            unset($order->handover_method, $order->handover_state, $order->inbound_state, $order->shipment);
+            $order->cancelled = $order->cancelled_at !== null;
+            if ($admin) {
+                $order->billing = Billing::view($order, $payments->get($order->id, collect()), $calc($order->id));
+            }
+            unset($order->handover_method, $order->handover_state, $order->inbound_state, $order->shipment,
+                $order->cancelled_at, $order->price, $order->deposit, $order->delivery_price);
         }
         // Вложения и референс из заявки видны в карточке заказа обеим ролям.
         $sources = DB::table('order_requests')->whereNotNull('order_id')->get(['id', 'order_id', 'reference_url'])->keyBy('order_id');
@@ -133,12 +146,6 @@ class OrderController
                     'from' => $change->from_value, 'to' => $change->to_value,
                     'author' => $change->author, 'created_at' => $change->created_at,
                 ])->values();
-            }
-            $payments = DB::table('payments')->select('order_id', 'uuid', 'amount', 'created_at')
-                ->orderBy('created_at')->get()->groupBy('order_id');
-            foreach ($orders as $order) {
-                $order->payments = $payments->get($order->id, collect());
-                $order->balance = $order->price - $order->payments->sum('amount');
             }
             if (Crm::enabled()) {
                 $crm = CrmSync::states();
@@ -219,11 +226,12 @@ class OrderController
         $requestId = $data['request_id'] ?? null;
         unset($data['request_id']);
         $data['email'] = isset($data['email']) ? ClientCodes::normalize($data['email']) : null;
-        $data['price'] = $this->kopecks($data['price']);
-        $data['deposit'] = $this->kopecks($data['deposit']);
-        if ($data['deposit'] > $data['price']) {
-            throw ValidationException::withMessages(['deposit' => 'Предоплата больше стоимости заказа']);
+        $data['price'] = self::kopecks($data['price']);
+        $data['deposit'] = self::kopecks($data['deposit']);
+        if ($data['service'] === 'repair') {
+            $data['deposit'] = 0; // Ремонт оплачивается целиком, когда вещь готова.
         }
+        Billing::checkStages($data['service'], $data['price'], $data['deposit']);
 
         DB::transaction(function () use ($request, $data, $requestId) {
             // Заказ из заявки: заявка должна быть новой, иначе её уже приняли или закрыли.
@@ -294,8 +302,8 @@ class OrderController
             if ($order->stage === $data['to']) {
                 return; // Повтор того же перехода не создаёт новую запись.
             }
-            if (Handover::frozen($order)) {
-                Orders::reject('to', 'Изделие уже выдано, стадия закрыта');
+            if (Orders::closed($order)) {
+                Orders::reject('to', 'Заказ закрыт: изделие выдано или заказ отменён');
             }
             if ($order->stage !== $data['from']) {
                 Orders::reject('to', 'Стадия уже изменена, обновите очередь');
@@ -320,41 +328,14 @@ class OrderController
             if ($history->contains('reverts_id', $change)) {
                 return; // Повтор того же возврата не создаёт новую запись.
             }
-            if (Handover::frozen($order)) {
-                Orders::reject('change', 'Изделие уже выдано, стадия закрыта');
+            if (Orders::closed($order)) {
+                Orders::reject('change', 'Заказ закрыт: изделие выдано или заказ отменён');
             }
             $top = Workflow::undoable($history);
             if (!$top || $top->id !== $change || $top->to_stage !== $order->stage) {
                 Orders::reject('change', 'Стадия уже изменена, обновите очередь');
             }
             Orders::moveStage($order, $top->from_stage, $request->user()->id, $top->id);
-        });
-        return redirect('/atelier');
-    }
-
-    public function payment(Request $request, int $id)
-    {
-        abort_unless($request->user()->isAdmin(), 403);
-        $data = $request->validate(['amount' => self::MONEY, 'uuid' => 'required|uuid']);
-        $amount = $this->kopecks($data['amount']);
-
-        DB::transaction(function () use ($request, $id, $amount, $data) {
-            $order = Orders::lock($id);
-            $previous = DB::table('payments')->where('uuid', $data['uuid'])->first();
-            if ($previous) {
-                abort_unless($previous->order_id === $id && $previous->amount === $amount, 409);
-                return;
-            }
-
-            $paid = DB::table('payments')->where('order_id', $id)->sum('amount');
-            if ($amount < 1 || $paid + $amount > $order->price) {
-                throw ValidationException::withMessages(['amount' => 'Введите положительную сумму в пределах остатка']);
-            }
-            DB::table('payments')->insert([
-                'order_id' => $id, 'uuid' => $data['uuid'], 'amount' => $amount,
-                'created_by' => $request->user()->id, 'created_at' => now(),
-            ]);
-            CrmSync::payment($id, $data['uuid']);
         });
         return redirect('/atelier');
     }

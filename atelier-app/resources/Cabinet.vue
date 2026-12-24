@@ -1,25 +1,27 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
-import { when } from './format'
+import { money, when } from './format'
 
 type ClientMeeting = { id: number; status: string; starts_at: string; n: number | null; wish: string | null; actions: string[] }
 type ClientOrder = {
   id: number; garment: string; service: string; status: string; due: string; handover_method: string
-  price: number; deposit: number; paid: number; balance: number
+  price: number; deposit: number; paid: number; balance: number; delivery: number; split: boolean; cancelled: boolean
+  invoice: { id: number; title: string; amount: number; delivery: number; started: boolean } | null
+  terms: string | null; terms_at: string | null
   payments: { amount: number; created_at: string }[]
   meetings: ClientMeeting[]
 }
-defineProps<{
+const props = defineProps<{
   email: string
   orders: ClientOrder[]
   services: Record<string, string>
   statuses: Record<string, string>
   meetingStatuses: Record<string, string>
   methods: Record<string, string>
+  online: boolean
   stand: boolean
 }>()
-const money = (kopecks: number) => new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' }).format(kopecks / 100)
 const date = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', year: 'numeric' })
 const day = (value: string) => date.format(new Date(value.slice(0, 10) + 'T00:00:00'))
 const ordinal = ['Первая', 'Вторая', 'Третья', 'Четвёртая', 'Пятая']
@@ -44,6 +46,36 @@ function run(order: ClientOrder, meeting: ClientMeeting, action: string) {
     act.reset()
   } })
 }
+
+const pay = useForm({ invoice: 0, terms: false })
+/** Заказы, для которых отмечено согласие с условиями. */
+const agreed = ref<Record<number, boolean>>({})
+/** Заказ, оплату которого открывали последним: рядом с ним показываем ошибку. */
+const paying = ref(0)
+function open(order: ClientOrder) {
+  paying.value = order.id
+  pay.invoice = order.invoice!.id
+  pay.terms = !!agreed.value[order.id]
+  pay.post('/atelier/kabinet/orders/' + order.id + '/pay', { preserveScroll: true })
+}
+
+// После страницы оплаты узнаём итог: до 10 раз, раз в 3 секунды.
+const checking = ref(false)
+let timer: ReturnType<typeof setTimeout> | undefined
+let left = 10
+function check() {
+  const order = props.orders.find(o => o.invoice?.started)
+  if (!order || !left--) {
+    checking.value = false
+    return
+  }
+  checking.value = true
+  router.post('/atelier/kabinet/orders/' + order.id + '/check', {}, {
+    preserveScroll: true, preserveState: true, onFinish() { timer = setTimeout(check, 3000) },
+  })
+}
+onMounted(() => { if (new URLSearchParams(location.search).has('oplata')) check() })
+onUnmounted(() => clearTimeout(timer))
 </script>
 
 <template>
@@ -66,11 +98,36 @@ function run(order: ClientOrder, meeting: ClientMeeting, action: string) {
 
       <section>
         <div class="row">Стоимость <b>{{ money(order.price) }}</b></div>
-        <div class="row">Предоплата <b>{{ money(order.deposit) }}</b></div>
+        <template v-if="order.split">
+          <div class="row">Этап 1, до начала работы <b>{{ money(order.deposit) }}</b></div>
+          <div class="row">Этап 2, до выдачи <b>{{ money(order.price - order.deposit) }}</b></div>
+        </template>
+        <div v-if="order.delivery" class="row">Доставка <b>{{ money(order.delivery) }}</b></div>
         <div v-for="(payment, index) in order.payments" :key="index" class="row">
           Оплачено {{ day(payment.created_at) }} <b>{{ money(payment.amount) }}</b>
         </div>
-        <div class="row">Осталось оплатить <b>{{ money(order.balance) }}</b></div>
+        <div v-if="!order.cancelled" class="row">Осталось оплатить <b>{{ money(order.balance) }}</b></div>
+        <details v-if="order.terms && order.terms_at" class="terms">
+          <summary>Условия заказа, подтверждены {{ day(order.terms_at) }}</summary>
+          <p>{{ order.terms }}</p>
+        </details>
+      </section>
+
+      <section v-if="order.invoice" class="invoice">
+        <div class="row"><span>Счёт. {{ order.invoice.title }}</span> <b>{{ money(order.invoice.amount) }}</b></div>
+        <p v-if="order.invoice.delivery" class="history">Вместе с доставкой {{ money(order.invoice.delivery) }}</p>
+        <p v-if="checking && order.invoice.started" role="status">Проверяем оплату, это займёт несколько секунд…</p>
+        <form v-if="online" @submit.prevent="open(order)">
+          <template v-if="order.terms && !order.terms_at">
+            <h3>Условия заказа</h3>
+            <p class="text">{{ order.terms }}</p>
+            <label class="choice"><input v-model="agreed[order.id]" type="checkbox" required>
+              <span>Согласна с условиями</span></label>
+          </template>
+          <button :disabled="pay.processing">{{ order.invoice.started ? 'Продолжить оплату' : 'Оплатить' }} {{ money(order.invoice.amount) }}</button>
+        </form>
+        <p v-else class="history">Онлайн-оплата пока недоступна. Напишите или позвоните в ателье.</p>
+        <p v-if="pay.hasErrors && paying === order.id" role="alert">{{ (pay.errors as Record<string, string>).pay || 'Обновите страницу' }}</p>
       </section>
 
       <section v-if="order.meetings.length" class="meetings">

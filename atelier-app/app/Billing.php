@@ -1,0 +1,320 @@
+<?php
+
+namespace App;
+
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+/**
+ * Счета и оплаты через ЮKassa. Правила согласованы в #10 и #11, описание — в README, «Оплата».
+ *
+ * Счёт выставляет администратор, у заказа открыт не больше чем один. Платёж записывается только
+ * по ответу самой ЮKassa: уведомление и возврат клиентки на сайт — лишь повод её спросить.
+ */
+final class Billing
+{
+    public const KINDS = [
+        'stage1' => 'Этап 1: материалы, лекала и раскрой',
+        'stage2' => 'Этап 2: сборка, примерки и отделка',
+        'full' => 'Оплата заказа',
+        'delivery' => 'Доставка',
+    ];
+    /** Клиентка ещё может заплатить по этой попытке. */
+    private const LIVE = ['new', 'pending'];
+    /** ЮKassa не принимает платежи меньше рубля. */
+    public const MIN = 100;
+
+    /** Пошив и разработка идут двумя этапами. Старые заказы без предоплаты оплачиваются целиком. */
+    public static function staged(object $order): bool
+    {
+        return $order->service !== 'repair' && $order->deposit > 0 && $order->deposit < $order->price;
+    }
+
+    public static function paid(int $order): int
+    {
+        return (int) DB::table('payments')->where('order_id', $order)->sum('amount');
+    }
+
+    public static function balance(object $order, int $paid): int
+    {
+        return $order->price + $order->delivery_price - $paid;
+    }
+
+    /** Отдать изделие можно после полной оплаты или отмены заказа. */
+    public static function settled(object $order, ?int $paid = null): bool
+    {
+        return $order->cancelled_at !== null || self::balance($order, $paid ?? self::paid($order->id)) <= 0;
+    }
+
+    public static function open(int $order): ?object
+    {
+        return DB::table('invoices')->where('order_id', $order)->where('state', 'open')->first();
+    }
+
+    /** Действующая попытка оплатить счёт. */
+    public static function live(int $invoice): ?object
+    {
+        return DB::table('payment_attempts')->where('invoice_id', $invoice)->whereIn('state', self::LIVE)->first();
+    }
+
+    /**
+     * Какой счёт выставить следующим.
+     *
+     * @param int $delivery цена доставки, которая войдёт в последний счёт
+     * @return array{kind:?string,amount:int,delivery:int,reason:?string}
+     */
+    public static function next(object $order, int $paid, int $delivery): array
+    {
+        $none = ['kind' => null, 'amount' => 0, 'delivery' => 0, 'reason' => null];
+        if ($order->cancelled_at !== null) {
+            return $none;
+        }
+        if (self::staged($order) && $paid < $order->deposit) {
+            return ['kind' => 'stage1', 'amount' => $order->deposit - $paid] + $none;
+        }
+        $left = $order->price + $delivery - $paid;
+        if ($left <= 0) {
+            return $none;
+        }
+        if ($order->service === 'repair' && $order->stage !== 'ready') {
+            return ['reason' => 'Счёт за ремонт выставляется, когда вещь готова'] + $none;
+        }
+        $work = max(0, $order->price - $paid);
+        return [
+            'kind' => match (true) {
+                $work === 0 => 'delivery',
+                self::staged($order) => 'stage2',
+                default => 'full',
+            },
+            'amount' => $left, 'delivery' => $left - $work, 'reason' => null,
+        ];
+    }
+
+    /**
+     * Что предложить администратору: счёт без доставки или причина, почему его нет.
+     *
+     * @return array{kind:string,work:int}|array{reason:string}|null
+     */
+    public static function offer(object $order, int $paid): ?array
+    {
+        $next = self::next($order, $paid, max(0, $paid - $order->price));
+        return match (true) {
+            $next['kind'] !== null => ['kind' => $next['kind'], 'work' => $next['amount']],
+            $next['reason'] !== null => ['reason' => $next['reason']],
+            !Orders::closed($order) && $order->handover_method === 'delivery' => ['kind' => 'delivery', 'work' => 0],
+            default => null,
+        };
+    }
+
+    /**
+     * Счета, начатые оплаты, согласия и отмены сразу для всех заказов страницы: запросов не больше четырёх.
+     *
+     * @return callable(int): array{invoice:?object,attempt:?object,terms:\Illuminate\Support\Collection,cancel:?object}
+     */
+    public static function load(iterable $orders): callable
+    {
+        $ids = collect($orders)->pluck('id');
+        $invoices = DB::table('invoices')->whereIn('order_id', $ids)->where('state', 'open')->get()->keyBy('order_id');
+        $attempts = DB::table('payment_attempts')->whereIn('invoice_id', $invoices->pluck('id'))
+            ->whereIn('state', self::LIVE)->get()->keyBy('invoice_id');
+        $terms = DB::table('order_terms')->whereIn('order_id', $ids)->orderByDesc('id')->get()->groupBy('order_id');
+        $cancels = DB::table('order_cancellations')
+            ->join('employees', 'employees.id', '=', 'order_cancellations.created_by')
+            ->whereIn('order_id', $ids)->whereNull('reverted_at')
+            ->get(['order_id', 'reason', 'employees.email as author', 'order_cancellations.created_at'])->keyBy('order_id');
+
+        return fn (int $id) => [
+            'invoice' => $invoice = $invoices->get($id), 'attempt' => $invoice ? $attempts->get($invoice->id) : null,
+            'terms' => $terms->get($id, collect()), 'cancel' => $cancels->get($id),
+        ];
+    }
+
+    /** Расчёты для карточки администратора. */
+    public static function view(object $order, iterable $payments, array $loaded): array
+    {
+        $paid = (int) collect($payments)->sum('amount');
+        ['invoice' => $invoice, 'attempt' => $attempt, 'terms' => $terms, 'cancel' => $cancel] = $loaded;
+
+        return [
+            'price' => $order->price, 'deposit' => $order->deposit, 'delivery' => $order->delivery_price,
+            'staged' => self::staged($order), 'paid' => $paid, 'balance' => self::balance($order, $paid),
+            'payments' => collect($payments)->map(fn ($p) => [
+                'uuid' => $p->uuid, 'amount' => $p->amount, 'created_at' => $p->created_at,
+                'manual' => $p->yookassa_id === null,
+            ])->values(),
+            'invoice' => $invoice ? [
+                'id' => $invoice->id, 'kind' => $invoice->kind, 'amount' => $invoice->amount,
+                'delivery' => $invoice->delivery, 'created_at' => $invoice->created_at,
+                'paying' => $attempt !== null,
+            ] : null,
+            'offer' => $invoice ? null : self::offer($order, $paid),
+            'terms_at' => Terms::accepted($order, $terms),
+            'cancel' => $cancel ? ['reason' => $cancel->reason, 'author' => $cancel->author, 'created_at' => $cancel->created_at] : null,
+            'can_cancel' => !Orders::closed($order),
+            'can_restore' => $cancel !== null && !Handover::frozen($order),
+        ];
+    }
+
+    /** Счёт и условия для кабинета клиентки. */
+    public static function clientView(object $order, array $loaded): array
+    {
+        ['invoice' => $invoice, 'attempt' => $attempt, 'terms' => $terms] = $loaded;
+        return [
+            'delivery' => $order->delivery_price, 'split' => self::staged($order),
+            'cancelled' => $order->cancelled_at !== null,
+            'invoice' => $invoice ? [
+                'id' => $invoice->id, 'title' => self::KINDS[$invoice->kind], 'amount' => $invoice->amount,
+                'delivery' => $invoice->kind === 'delivery' ? 0 : $invoice->delivery,
+                'started' => $attempt?->state === 'pending',
+            ] : null,
+            'terms' => Terms::text($order), 'terms_at' => Terms::accepted($order, $terms),
+        ];
+    }
+
+    /** Цена этапов: у пошива оба платные, у ремонта этапов нет. */
+    public static function checkStages(string $service, int $price, int $deposit): void
+    {
+        if ($price < self::MIN) {
+            Orders::reject('price', 'Стоимость не меньше 1 ₽');
+        }
+        if ($service !== 'repair' && ($deposit < self::MIN || $price - $deposit < self::MIN)) {
+            Orders::reject('deposit', 'Первый этап должен быть дешевле всего заказа, каждый этап не меньше 1 ₽');
+        }
+    }
+
+    public static function revoke(int $order): void
+    {
+        DB::table('invoices')->where('order_id', $order)->where('state', 'open')
+            ->update(['state' => 'revoked', 'closed_at' => now()]);
+    }
+
+    /** Начатую оплату ЮKassa отменить не даёт, поэтому счёт под ней не отзывается и заказ не отменяется. */
+    public static function ensureIdle(int $order, string $field): void
+    {
+        $invoice = self::open($order);
+        if ($invoice && self::live($invoice->id)) {
+            Orders::reject($field, 'Клиентка начала оплату. Подождите: незавершённый платёж закроется сам примерно через час');
+        }
+    }
+
+    /**
+     * Попытка оплаты открытого счёта: действующая или новая.
+     * Вызывается в транзакции с заблокированным заказом.
+     */
+    private static function attempt(object $invoice): object
+    {
+        $live = self::live($invoice->id);
+        if (!$live) {
+            DB::table('payment_attempts')->insert([
+                'uuid' => $uuid = Str::uuid()->toString(), 'invoice_id' => $invoice->id,
+                'amount' => $invoice->amount, 'state' => 'new', 'created_at' => now(),
+            ]);
+            $live = DB::table('payment_attempts')->where('uuid', $uuid)->first();
+        }
+        return $live;
+    }
+
+    /**
+     * Адрес страницы оплаты; null — счёт уже оплачен.
+     *
+     * @param callable $guard проверки в транзакции: получает заблокированный заказ, возвращает открытый счёт
+     * @throws YookassaError
+     */
+    public static function pay(int $order, callable $guard): ?string
+    {
+        // Второй круг — когда прежняя попытка в ЮKassa уже отменена и нужна новая.
+        for ($i = 0; $i < 2; $i++) {
+            [$attempt, $invoice] = DB::transaction(function () use ($order, $guard) {
+                $invoice = $guard(Orders::lock($order));
+                return [self::attempt($invoice), $invoice];
+            });
+            // Повтор запроса, ответ на который потерялся, идёт с тем же ключом и вернёт тот же платёж.
+            $state = self::apply($attempt->uuid, $attempt->yookassa_id
+                ? Yookassa::payment($attempt->yookassa_id)
+                : Yookassa::create($attempt->uuid, $attempt->amount,
+                    "Ателье, заказ № $order. ".self::KINDS[$invoice->kind], url('/atelier/oplata')));
+            if ($state === 'pending') {
+                return DB::table('payment_attempts')->where('uuid', $attempt->uuid)->value('url');
+            }
+            if ($state === 'succeeded') {
+                return null;
+            }
+        }
+        throw new YookassaError('ЮKassa сразу отменила платёж');
+    }
+
+    /** Спросить у ЮKassa, чем закончилась попытка. */
+    public static function refresh(object $attempt): string
+    {
+        return self::apply($attempt->uuid, Yookassa::payment($attempt->yookassa_id));
+    }
+
+    /** Записать ответ ЮKassa. Повтор с тем же ответом ничего не меняет. */
+    private static function apply(string $uuid, array $payment): string
+    {
+        $order = DB::table('payment_attempts')->join('invoices', 'invoices.id', '=', 'invoice_id')
+            ->where('uuid', $uuid)->value('order_id');
+
+        return DB::transaction(function () use ($uuid, $payment, $order) {
+            Orders::lock($order);
+            $attempt = DB::table('payment_attempts')->where('uuid', $uuid)->first();
+            if (!in_array($attempt->state, self::LIVE, true)) {
+                return $attempt->state;
+            }
+            if (($payment['metadata']['attempt'] ?? null) !== $uuid || ($payment['test'] ?? null) !== true
+                || ($payment['amount']['currency'] ?? null) !== 'RUB'
+                || ($payment['amount']['value'] ?? null) !== Yookassa::value($attempt->amount)) {
+                throw new YookassaError("Ответ ЮKassa не совпадает с попыткой оплаты $uuid");
+            }
+            $set = fn (array $fields) => DB::table('payment_attempts')->where('uuid', $uuid)
+                ->update(['yookassa_id' => $payment['id']] + $fields);
+
+            if ($payment['status'] === 'succeeded') {
+                $set(['state' => 'succeeded', 'closed_at' => now()]);
+                DB::table('invoices')->where('id', $attempt->invoice_id)->update(['state' => 'paid', 'closed_at' => now()]);
+                DB::table('payments')->insert([
+                    'uuid' => $uuid, 'order_id' => $order, 'amount' => $attempt->amount,
+                    'invoice_id' => $attempt->invoice_id, 'yookassa_id' => $payment['id'],
+                    'created_at' => Carbon::parse($payment['captured_at'] ?? 'now')->utc()->toDateTimeString(),
+                ]);
+                CrmSync::payment($order, $uuid);
+                return 'succeeded';
+            }
+            if ($payment['status'] === 'canceled') {
+                $set(['state' => 'canceled', 'closed_at' => now(),
+                    'reason' => mb_substr((string) ($payment['cancellation_details']['reason'] ?? ''), 0, 100)]);
+                return 'canceled';
+            }
+            $url = $payment['confirmation']['confirmation_url'] ?? $attempt->url;
+            if (!$url) {
+                throw new YookassaError('ЮKassa не вернула адрес страницы оплаты');
+            }
+            $set(['state' => 'pending', 'url' => $url]);
+            return 'pending';
+        });
+    }
+
+    /**
+     * Проверить незавершённые попытки: на случай, если уведомление не дошло, а клиентка закрыла страницу.
+     *
+     * @return array{paid:int,problems:int}
+     */
+    public static function run(int $limit): array
+    {
+        $result = ['paid' => 0, 'problems' => 0];
+        // Адрес оплаты по таким попыткам никто не получил, заплатить по ним нельзя.
+        DB::table('payment_attempts')->where('state', 'new')->where('created_at', '<', now()->subHour())
+            ->update(['state' => 'canceled', 'reason' => 'not_created', 'closed_at' => now()]);
+        foreach (DB::table('payment_attempts')->where('state', 'pending')->orderBy('created_at')->limit($limit)->get() as $attempt) {
+            try {
+                $result['paid'] += self::refresh($attempt) === 'succeeded' ? 1 : 0;
+            } catch (YookassaError $e) {
+                $result['problems']++;
+                Log::warning('ЮKassa: '.$e->getMessage());
+            }
+        }
+        return $result;
+    }
+}

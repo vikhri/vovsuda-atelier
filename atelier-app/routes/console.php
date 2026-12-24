@@ -1,10 +1,12 @@
 <?php
 
+use App\Billing;
 use App\Crm;
 use App\CrmError;
 use App\CrmSync;
 use App\Employee;
 use App\Notices;
+use App\Yookassa;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
@@ -75,6 +77,18 @@ Artisan::command('atelier:crm-sync {--limit=200 : событий за запус
     }
     return 0;
 })->purpose('Передать заказы, статусы и платежи в RetailCRM');
+
+// Cron раз в минуту: оплаты, о которых не дошло уведомление. Без ключей ЮKassa ничего не делает.
+Artisan::command('atelier:payments {--limit=50 : попыток за запуск}', function () {
+    if (!Yookassa::enabled()) {
+        return 0;
+    }
+    ['paid' => $paid, 'problems' => $problems] = Billing::run((int) $this->option('limit'));
+    if ($paid || $problems) {
+        $this->info("ЮKassa: оплачено $paid, с ошибкой $problems");
+    }
+    return 0;
+})->purpose('Проверить незавершённые оплаты в ЮKassa');
 
 // Cron раз в минуту. --at переводит часы и работает только в локальной сборке и тесте.
 Artisan::command('atelier:notify {--limit=100 : писем за запуск} {--at= : который сейчас час, UTC}', function () {

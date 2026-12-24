@@ -93,6 +93,17 @@ final class NoticeTexts
         ]];
     }
 
+    public static function invoice(object $order, object $invoice): array
+    {
+        $for = ['stage1' => 'этап 1', 'stage2' => 'этап 2', 'full' => 'вся стоимость', 'delivery' => 'доставка'][$invoice->kind]
+            .($invoice->delivery > 0 && $invoice->kind !== 'delivery' ? ' и доставка' : '');
+
+        return ["Счёт по заказу № $order->id", [
+            "Мы выставили счёт по заказу № $order->id ($order->garment): ".Terms::money($invoice->amount).", $for.",
+            "Оплатить можно в кабинете:\n".self::cabinet(),
+        ]];
+    }
+
     /** Команде ателье: без имени и контактов клиентки. */
     public static function reschedule(object $order, object $meeting, ?string $wish): array
     {

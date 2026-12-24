@@ -51,10 +51,14 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        // Наружу приложение ходит только в RetailCRM и только когда она настроена.
+        // Наружу приложение ходит только в RetailCRM и ЮKassa и только когда они настроены.
         Http::preventStrayRequests();
-        if (Crm::enabled()) {
-            Http::allowStrayRequests([config('atelier.crm.url').'/api/*']);
+        $allowed = array_filter([
+            Crm::enabled() ? config('atelier.crm.url').'/api/*' : null,
+            Yookassa::enabled() ? config('atelier.yookassa.url').'/v3/*' : null,
+        ]);
+        if ($allowed) {
+            Http::allowStrayRequests(array_values($allowed));
         }
         // Попытки входа: 5 в минуту на почту с одного адреса и 30 в минуту на адрес.
         RateLimiter::for('atelier-login', fn (Request $request) => [
@@ -63,6 +67,9 @@ class AppServiceProvider extends ServiceProvider
         ]);
         // Заявки с формы: 30 в час с одного адреса, остальное отсекают ловушка и время заполнения.
         RateLimiter::for('atelier-request', fn (Request $request) => Limit::perHour(30)->by($request->ip()));
+        // Оплата и проверка её итога: 60 в минуту на клиентку, страница сама спрашивает раз в 3 секунды.
+        RateLimiter::for('atelier-pay', fn (Request $request) => Limit::perMinute(60)
+            ->by((string) $request->session()->get(ClientController::SESSION, $request->ip())));
         // Кто вошёл, для шапки: имя (без имени — почта) и признак администратора.
         Inertia::share('me', fn () => ($user = Auth::user()) ? [
             'name' => $user->name ?: $user->email, 'admin' => $user->isAdmin(),
@@ -86,6 +93,11 @@ class AppServiceProvider extends ServiceProvider
         if ($crm !== '' && !preg_match('~^http://127\.0\.0\.1:\d+$~D', $crm)) {
             throw new \RuntimeException('ATELIER_TEST_CRM must point to 127.0.0.1.');
         }
+        // Оплата в тесте идёт в имитацию ЮKassa (tests/yookassa.mjs), в локальной сборке — в тестовый магазин из .env.
+        $kassa = $env === 'testing' ? (string) getenv('ATELIER_TEST_YOOKASSA') : '';
+        if ($kassa !== '' && !preg_match('~^http://127\.0\.0\.1:\d+$~D', $kassa)) {
+            throw new \RuntimeException('ATELIER_TEST_YOOKASSA must point to 127.0.0.1.');
+        }
 
         return [
             'app.url' => 'http://127.0.0.1:8123',
@@ -108,6 +120,11 @@ class AppServiceProvider extends ServiceProvider
                 'CRM_KEY' => 'test-key', 'CRM_SITE' => 'atelier', 'CRM_CUSTOMER_SITES' => 'atelier,shop',
                 'CRM_PAYMENT_TYPE' => 'atelier-cash',
             ]),
+            'atelier.yookassa' => match (true) {
+                $env === 'local' => self::yookassa(),
+                $kassa !== '' => Yookassa::config('100500', 'test_key', $kassa),
+                default => null,
+            },
         ];
     }
 
@@ -147,7 +164,14 @@ class AppServiceProvider extends ServiceProvider
                 'CRM_KEY', 'CRM_SITE', 'CRM_CUSTOMER_SITES', 'CRM_ORDER_TYPE', 'CRM_STATUS_PREFIX',
                 'CRM_PAYMENT_TYPE', 'CRM_PAYMENT_STATUS',
             ], array_map(fn ($key) => (string) env($key), $keys))),
+            'atelier.yookassa' => self::yookassa(),
         ];
+    }
+
+    /** Тестовый магазин ЮKassa. Пустые значения выключают онлайн-оплату. */
+    private static function yookassa(): ?array
+    {
+        return Yookassa::config((string) env('YOOKASSA_SHOP_ID'), (string) env('YOOKASSA_SECRET_KEY'));
     }
 
     /** Подключение к RetailCRM: коды магазина, типа заказа, статусов и оплаты — из справочников CRM. */

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import ClientEmail from './ClientEmail.vue'
 import Crm from './Crm.vue'
@@ -11,7 +11,7 @@ import Payments from './Payments.vue'
 import Requests from './Requests.vue'
 import Shell from './Shell.vue'
 import Stage from './Stage.vue'
-import { changedAt, meetingTitle, when, type Attachment, type CrmState, type Meeting, type Notice, type OrderRequest, type Receipt } from './format'
+import { changedAt, meetingTitle, when, type Attachment, type Billing, type CrmState, type Meeting, type Notice, type OrderRequest, type Receipt } from './format'
 
 type Order = {
   id: number
@@ -32,10 +32,8 @@ type Order = {
   handover: Receipt
   reference: string | null
   attachments: Attachment[]
-  price?: number
-  deposit?: number
-  balance?: number
-  payments?: { uuid: string; amount: number; created_at: string }[]
+  cancelled: boolean
+  billing?: Billing
   crm?: CrmState
   email?: string | null
   no_telegram?: boolean
@@ -58,7 +56,7 @@ const props = defineProps<{
 const search = ref('')
 const creating = ref(false)
 const form = useForm({
-  customer: '', phone: '', email: '', garment: '', service: '', due: '', notes: '', price: '', deposit: '0',
+  customer: '', phone: '', email: '', garment: '', service: '', due: '', notes: '', price: '', deposit: '',
   no_telegram: false, request_id: null as number | null,
 })
 const source = ref<OrderRequest | null>(null)
@@ -83,12 +81,23 @@ function accept(request: OrderRequest) {
 const fields = [
   ['customer', 'Имя и фамилия', 'text'], ['phone', 'Телефон', 'tel'],
   ['garment', 'Изделие', 'text'], ['due', 'Дата выдачи', 'date'],
-  ['price', 'Стоимость, ₽', 'text'], ['deposit', 'Плановая предоплата, ₽', 'text'],
+  ['price', 'Стоимость, ₽', 'text'], ['deposit', 'Первый этап, ₽', 'text'],
 ] as const
+const shown = computed(() => fields.filter(([key]) => key !== 'deposit' || form.service !== 'repair'))
+/** Первый этап — половина стоимости, пока администратор не задал его сам. */
+const half = (price: string) => {
+  const value = Number(price.replace(',', '.'))
+  return value > 0 ? String(Math.round(value * 50) / 100) : ''
+}
+watch(() => form.price, (now, before) => {
+  if (form.deposit === '' || form.deposit === half(before)) form.deposit = half(now)
+})
 const stage = (key: string) => props.stages[key] ?? key
 /** Что показать в строке очереди: состояние получения или ближайшая встреча. */
 function next(order: Order) {
   if (order.handover.state) return props.handoverStates[order.handover.state]
+  if (order.cancelled) return 'Заказ отменён'
+  if (order.handover.awaiting_payment) return 'Ждём оплату'
   if (order.attention === 'outcome') return 'Записать итог примерки'
   const open = order.meetings.find(m => m.actions.length || ['proposed', 'confirmed', 'reschedule'].includes(m.status))
   if (open) return `${meetingTitle(open)} · ${when(open.starts_at)} · ${props.meetingStatuses[open.status]}`
@@ -100,7 +109,7 @@ const visible = computed(() => props.orders.filter(order =>
 ))
 const date = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', year: 'numeric' })
 function save() {
-  form.post('/atelier/orders', { onSuccess() {
+  form.transform(data => ({ ...data, deposit: data.service === 'repair' ? '0' : data.deposit })).post('/atelier/orders', { onSuccess() {
     form.reset()
     source.value = null
     search.value = ''
@@ -126,10 +135,10 @@ function save() {
         </select>
         <span v-if="form.errors.service" role="alert">Выберите вид услуги</span>
       </label>
-      <label v-for="[key, title, type] in fields" :key="key">{{ title }}
+      <label v-for="[key, title, type] in shown" :key="key">{{ title }}
         <input v-model="form[key]" :type="type" required
           :inputmode="key === 'price' || key === 'deposit' ? 'decimal' : undefined">
-        <span v-if="form.errors[key]" role="alert">Проверьте поле «{{ title }}»</span>
+        <span v-if="form.errors[key]" role="alert">Проверьте поле «{{ title }}»{{ /^[А-Я]/.test(form.errors[key]!) ? '. ' + form.errors[key] : '' }}</span>
       </label>
       <label class="wide">Почта клиентки · для входа в кабинет
         <input v-model="form.email" type="email" autocomplete="off">
@@ -142,7 +151,8 @@ function save() {
       <label class="wide">Заметки для мастера · без сумм
         <textarea v-model="form.notes" rows="3" maxlength="2000"></textarea>
       </label>
-      <p class="wide">Предоплата не может превышать стоимость. Полученные деньги отметьте отдельно в карточке.</p>
+      <p class="wide">{{ form.service === 'repair' ? 'Ремонт клиентка оплачивает целиком, когда вещь готова.'
+        : 'Первый этап клиентка оплачивает до начала работы, остальное — до выдачи. Обычно пополам.' }} Счёт выставите в карточке заказа.</p>
       <button :disabled="form.processing">Создать заказ</button>
     </form>
     <template v-else>
@@ -171,7 +181,7 @@ function save() {
         <Files :files="order.attachments" />
         <section class="stage">
           <div class="row">Стадия <b>{{ stage(order.stage) }}</b></div>
-          <p v-if="order.frozen" class="history">Изделие у клиентки или в доставке, стадия закрыта</p>
+          <p v-if="order.frozen" class="history">{{ order.cancelled ? 'Заказ отменён' : 'Изделие у клиентки или в доставке' }}, стадия закрыта</p>
           <Stage :id="order.id" :stage="order.stage" :moves="order.moves" :undo="order.undo" :stages="stages" />
           <ol class="history" aria-label="История стадий">
             <li v-for="(change, index) in order.history" :key="index">
@@ -184,7 +194,7 @@ function save() {
         </section>
         <Meetings :id="order.id" :meetings="order.meetings" :can-meet="order.can_meet"
           :statuses="meetingStatuses" :stages="stages" :decisions="decisions" />
-        <Handover :id="order.id" :receipt="order.handover" :admin="admin" :balance="order.balance"
+        <Handover :id="order.id" :receipt="order.handover" :admin="admin"
           :methods="methods" :states="handoverStates" :inbound-states="inboundStates" />
         <ClientEmail v-if="admin && order.email_history" :id="order.id" :email="order.email ?? null"
           :history="order.email_history" />
@@ -192,8 +202,8 @@ function save() {
           <div class="row">Уведомления <b>{{ order.no_telegram ? 'Почта, без Telegram' : 'Почта' }}</b></div>
           <Notices :notices="order.notices" />
         </section>
-        <Payments v-if="admin && order.payments" :id="order.id" :price="order.price!"
-          :deposit="order.deposit!" :balance="order.balance!" :payments="order.payments" />
+        <Payments v-if="order.billing" :id="order.id" :billing="order.billing" :email="order.email ?? null"
+          :delivery="order.handover.method === 'delivery'" :repair="order.service === 'repair'" />
         <Crm v-if="order.crm" :id="order.id" :crm="order.crm" />
       </details>
     </template>

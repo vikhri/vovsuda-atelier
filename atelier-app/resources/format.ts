@@ -12,7 +12,28 @@ export type Meeting = {
   history: { from: string | null; to: string; starts_at: string; note: string | null; author: string; created_at: string }[]
 }
 
+/** Расчёты по заказу, только администратору. */
+export type Billing = {
+  price: number
+  deposit: number
+  delivery: number
+  staged: boolean
+  paid: number
+  balance: number
+  payments: { uuid: string; amount: number; created_at: string; manual: boolean }[]
+  invoice: { id: number; kind: string; amount: number; delivery: number; created_at: string; paying: boolean } | null
+  offer: { kind?: string; work?: number; reason?: string } | null
+  terms_at: string | null
+  cancel: { reason: string; author: string; created_at: string } | null
+  can_cancel: boolean
+  can_restore: boolean
+}
+
+const rub = new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' })
+export const money = (kopecks: number) => rub.format(kopecks / 100)
+
 export type Receipt = {
+  awaiting_payment: boolean
   method: string
   state: string | null
   inbound: string | null

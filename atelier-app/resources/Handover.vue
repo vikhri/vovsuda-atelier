@@ -4,7 +4,7 @@ import { useForm } from '@inertiajs/vue3'
 import { changedAt, type Receipt } from './format'
 
 const props = defineProps<{
-  id: number; receipt: Receipt; admin: boolean; balance?: number
+  id: number; receipt: Receipt; admin: boolean
   methods: Record<string, string>; states: Record<string, string>; inboundStates: Record<string, string>
 }>()
 const MARK: Record<string, string> = {
@@ -17,7 +17,6 @@ const method = useForm({ method: '' })
 const ship = useForm({ shipment: props.receipt.shipment ?? '' })
 const busy = computed(() => mark.processing || back.processing || method.processing)
 const pending = computed(() => props.receipt.method === 'pickup' ? 'Ещё не выдано' : 'Ещё не передано')
-const money = (kopecks: number) => new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' }).format(kopecks / 100)
 
 function value(field: string, v: string | null) {
   if (field === 'handover_method') return props.methods[v!] ?? v
@@ -58,9 +57,7 @@ function choose(event: Event) {
       </label>
       <button class="outline" :disabled="ship.processing || ship.shipment === (receipt.shipment ?? '')">Сохранить</button>
     </form>
-    <p v-if="admin && balance && receipt.marks.some(m => m === 'issue' || m === 'send')" role="alert">
-      Остаток {{ money(balance) }} · выдачу это не блокирует
-    </p>
+    <p v-if="receipt.awaiting_payment" role="alert">Ждём оплату. Изделие отдаём после полной оплаты</p>
     <div v-if="receipt.marks.length || receipt.undo.handover_state || receipt.undo.inbound_state" class="moves">
       <span v-if="receipt.marks.length">Отметить</span>
       <button v-for="name in receipt.marks" :key="name" type="button" class="outline" :disabled="busy"
