@@ -54,6 +54,13 @@ const stamp = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'sh
 /** Время записи истории: сервер хранит UTC. */
 export const changedAt = (utc: string) => stamp.format(new Date(utc.replace(' ', 'T') + 'Z'))
 
+const near = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+/** То же короче, для журналов: год нужен только прошлым годам. */
+export const journalAt = (utc: string) => {
+  const at = new Date(utc.replace(' ', 'T') + 'Z')
+  return at.getFullYear() === new Date().getFullYear() ? near.format(at) : changedAt(utc)
+}
+
 const slot = new Intl.DateTimeFormat('ru', {
   weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 })
@@ -93,6 +100,10 @@ export type Notice = {
   error: string | null
   at: string
 }
+
+export const DECISION: Record<string, string> = { again: 'Нужна ещё примерка', finish: 'Можно заканчивать' }
+export const INVOICE: Record<string, string> = { stage1: 'этап 1', stage2: 'этап 2', full: 'весь заказ', delivery: 'доставка' }
+export const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
 export type Attachment = { name: string; image: boolean; url: string }
 

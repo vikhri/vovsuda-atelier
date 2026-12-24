@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useForm } from '@inertiajs/vue3'
-import { changedAt, type Notice } from './format'
+import { journalAt, type Notice } from './format'
 
 defineProps<{ notices: Notice[] }>()
 const retry = useForm({})
@@ -10,7 +10,7 @@ const titles = { sent: 'отправлено', sending: 'отправляетс�
 <template>
   <ol v-if="notices.length" class="hist" aria-label="Письма клиенту">
     <li v-for="notice in notices" :key="notice.id">
-      <time :datetime="notice.at">{{ changedAt(notice.at) }}</time>
+      <time :datetime="notice.at">{{ journalAt(notice.at) }}</time>
       <span>{{ notice.title }} · {{ titles[notice.state] }}<template v-if="notice.to"> · {{ notice.to }}</template>
         <span v-if="notice.error" class="reason" :class="{ bad: notice.state !== 'skipped' }"
           :role="notice.state === 'skipped' ? undefined : 'alert'">{{ notice.error }}</span>

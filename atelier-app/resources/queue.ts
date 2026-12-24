@@ -26,6 +26,11 @@ function alerts(order: Order, titles: Titles) {
   const asked = order.meetings.find(m => m.status === 'reschedule')
   if (order.attention === 'reschedule' && asked) list.push(`${meetingTitle(asked)} · ${when(asked.starts_at)} · ${titles.meetingStatuses.reschedule}`)
   if (order.attention === 'outcome') list.push('Записать итог примерки')
+  return [...list, ...problems(order)]
+}
+/** Деньги, письма и CRM: что не прошло или ждёт решения администратора. */
+export function problems(order: Order) {
+  const list: string[] = []
   if (order.billing?.refunds.some(r => r.state === 'failed')) list.push('Возврат не прошёл')
   if (order.billing?.receipts.some(r => r.state === 'failed')) list.push('Чек не прошёл')
   if (order.cancelled && order.billing?.refundable && !order.billing.refunds.length) list.push('Решить о возврате денег')
@@ -42,7 +47,7 @@ function info(order: Order, titles: Titles) {
   if (open) return `${meetingTitle(open)} · ${when(open.starts_at)} · ${titles.meetingStatuses[open.status]}`
   return order.handover.inbound === 'waiting' ? titles.inboundStates.waiting : ''
 }
-const orderTag = (order: Order, titles: Titles) => order.cancelled ? 'Отменён'
+export const orderTag = (order: Order, titles: Titles) => order.cancelled ? 'Отменён'
   : order.handover.state ? titles.handoverStates[order.handover.state] : titles.stages[order.stage] ?? order.stage
 
 export function rows(orders: Order[], requests: OrderRequest[], titles: Titles): Row[] {

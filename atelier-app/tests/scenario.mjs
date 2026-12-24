@@ -208,7 +208,7 @@ try {
   const stagePath = '/orders/' + initial.id + '/stage'
   const moveTo = async (page, title, count) => {
     await page.locator('.acard').getByRole('button', { name: title, exact: true }).click()
-    await page.waitForFunction(n => document.querySelectorAll('.acard .history li').length === n, count)
+    await page.waitForFunction(n => document.querySelectorAll('.story li').length === n, count)
   }
   await moveTo(admin, 'Финальная отделка', 2)
   for (const [data, expected] of [
@@ -263,12 +263,12 @@ try {
   assert.equal((await master.request.get(base + '/orders/999999')).status(), 404)
   for (const url of ['/orders/new', '/requests/1']) assert.equal((await master.request.get(base + url)).status(), 403)
   await masterCard.getByText('Проверить рукав').waitFor()
-  assert.equal(await masterCard.locator('.stage b').textContent(), 'Готово к выдаче')
+  assert.equal(await masterCard.locator('.acard-head .tag').textContent(), 'Готово к выдаче')
   await moveTo(master, 'Вернуть в «Вносим правки»', 5)
   await moveTo(master, 'Вернуть в «Финальная отделка»', 6)
   await moveTo(master, 'Готово к выдаче', 7)
   await moveTo(master, 'Вносим правки', 8)
-  assert.equal(await masterCard.locator('.stage b').textContent(), 'Вносим правки')
+  assert.equal(await masterCard.locator('.acard-head .tag').textContent(), 'Вносим правки')
   assert.equal(await post(master, stagePath + '/undo', { change: staged.undo.id }), 302)
   const reworked = await find()
   assert.equal(reworked.stage, 'fixes')
@@ -286,6 +286,7 @@ try {
   }
 
   let fit = await open(admin, pattern)
+  await fit.getByRole('button', { name: 'Назначить примерку' }).click()
   await fit.getByLabel('Время следующей примерки').fill('2031-05-01T15:00')
   await fit.getByRole('button', { name: 'Предложить время' }).click()
   await until(async () => (await meeting())?.status === 'proposed')
@@ -326,6 +327,8 @@ try {
   await fit.getByLabel('Правки после примерки').fill('Талия −1 см, рукав −1,5 см')
   await fit.getByLabel(/Нужна ещё примерка/).check()
   await fit.getByRole('button', { name: 'Записать итог' }).click()
+  // Нужна ещё примерка: форма следующей открывается сразу.
+  await fit.getByLabel('Время следующей примерки').waitFor()
   await until(async () => (await meeting()).outcome !== null)
   let fitted = await byId(admin, plain.id)
   assert.equal(fitted.stage, 'fixes')
@@ -338,6 +341,7 @@ try {
     { decision: 'again', outcome: 'Талия −1 см, рукав −1,5 см' }), 302)
 
   fit = await open(master, pattern)
+  await fit.getByRole('button', { name: 'Назначить примерку' }).click()
   await fit.getByLabel('Время следующей примерки').fill('2031-05-08T12:00')
   await fit.getByRole('button', { name: 'Предложить время' }).click()
   await until(async () => (await meeting()).starts_at === '2031-05-08 12:00')
@@ -1641,7 +1645,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
+  console.log(process.env.ATELIER_PART ? 'OK: часть ' + process.env.ATELIER_PART : 'OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()
