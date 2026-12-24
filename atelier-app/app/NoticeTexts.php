@@ -127,7 +127,7 @@ final class NoticeTexts
     public static function reschedule(object $order, object $meeting, ?string $wish): array
     {
         return ["Заказ № $order->id: просят перенести примерку", [
-            "Клиентка просит перенести примерку по заказу № $order->id: ".self::when($meeting, true).'.',
+            "Клиент просит перенести примерку по заказу № $order->id: ".self::when($meeting, true).'.',
             'Пожелание: '.($wish ?: 'не указано'),
             "Предложить новое время:\n".url('/atelier'),
         ]];

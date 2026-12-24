@@ -33,7 +33,7 @@ class DatabaseSeeder extends Seeder
                 'garment' => $garment,
                 'service' => ['pattern', 'custom'][$index],
                 'due' => today()->addDays(4 + $index)->toDateString(),
-                'notes' => ['Уточнить длину на примерке', 'Ткань клиентки'][$index],
+                'notes' => ['Уточнить длину на примерке', 'Ткань клиента'][$index],
                 'price' => 2500000, 'deposit' => [1250000, 750000][$index],
                 'created_by' => $staff['admin']->id, 'created_at' => now(),
             ]);

@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 class Employee extends User
 {
     public const ROLES = ['admin' => 'Администратор', 'master' => 'Мастер'];
-    public const STATES = ['active' => 'Действует', 'invited' => 'Приглашён', 'blocked' => 'Заблокирован'];
+    public const STATES = ['active' => 'Действует', 'invited' => 'Приглашение', 'blocked' => 'Блокировка'];
     /** Ссылка-приглашение и ссылка для нового пароля действуют столько часов. */
     public const LINK_HOURS = 72;
     /** Демо-учётки локального запуска. На стенде и в пилоте их быть не должно. */

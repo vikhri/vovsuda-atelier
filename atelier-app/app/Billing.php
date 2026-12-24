@@ -206,7 +206,7 @@ final class Billing
     {
         $invoice = self::open($order);
         if ($invoice && self::live($invoice->id)) {
-            Orders::reject($field, 'Клиентка начала оплату. Подождите: незавершённый платёж закроется сам примерно через час');
+            Orders::reject($field, 'Оплата уже начата. Подождите: незавершённый платёж закроется сам примерно через час');
         }
     }
 

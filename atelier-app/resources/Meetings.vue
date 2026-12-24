@@ -8,7 +8,7 @@ const props = defineProps<{
   statuses: Record<string, string>; stages: Record<string, string>; decisions: Record<string, string>
 }>()
 const ACTION: Record<string, string> = {
-  confirm: 'Клиентка подтвердила', request: 'Просит перенос', move: 'Перенести',
+  confirm: 'Подтверждено клиентом', request: 'Просит перенос', move: 'Перенести',
   held: 'Примерка состоялась', noshow: 'Неявка',
 }
 const DECISION: Record<string, string> = { again: 'Нужна ещё примерка', finish: 'Можно заканчивать' }
@@ -58,7 +58,7 @@ function offer() {
         <label v-if="asking === 'move'">Новое время
           <input v-model="act.starts_at" type="datetime-local" required>
         </label>
-        <label v-else>Пожелание клиентки по времени
+        <label v-else>Пожелание клиента по времени
           <input v-model="act.note" maxlength="500" required>
         </label>
         <button :disabled="act.processing">{{ asking === 'move' ? 'Предложить новое время' : 'Записать запрос' }}</button>

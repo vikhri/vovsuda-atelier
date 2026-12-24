@@ -33,7 +33,7 @@ class CrmController
                 Orders::reject('customer', 'Выбор уже сделан, обновите очередь');
             }
             if ($customer && !in_array($customer, array_column(json_decode($job->candidates, true), 'id'), true)) {
-                Orders::reject('customer', 'Такой клиентки нет среди найденных');
+                Orders::reject('customer', 'Такого клиента нет среди найденных');
             }
             if ($customer) {
                 DB::table('orders')->where('id', $id)->update(['crm_customer_id' => $customer]);
