@@ -45,8 +45,10 @@ const back = computed(() => {
 })
 function sendRefund() {
   refund.available = props.billing.refundable!
-  refund.post(url('refunds'), { ...opts, onSuccess() { refund.reset() } })
+  refund.post(url('refunds'), { ...opts, onSuccess() { refund.reset(); more.value = false } })
 }
+// После первого решения форма спрятана: удержанное не вернуть случайно.
+const more = ref(false)
 const again = (id: number) => act.post(url('refunds/' + id + '/retry'), opts)
 const manual = computed(() => props.billing.payments.filter(p => p.manual).reduce((sum, p) => sum + p.amount, 0))
 const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as Record<string, string>) })[0])
@@ -82,7 +84,9 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
         <button type="button" class="outline" :disabled="act.processing" @click="again(part.id)">Повторить возврат</button>
       </div>
     </template>
-    <form v-if="billing.refundable" class="refund" @submit.prevent="sendRefund">
+    <button v-if="billing.refundable && billing.refunds.length" type="button" class="link" :aria-expanded="more" @click="more = !more">
+      {{ billing.refunds.some(item => item.returned) ? 'Вернуть ещё' : 'Изменить сумму возврата' }}</button>
+    <form v-if="billing.refundable && (more || !billing.refunds.length)" class="refund" @submit.prevent="sendRefund">
       <h3>Вернуть деньги</h3>
       <p class="history">Можно вернуть {{ money(billing.refundable) }}. До начала работы, если ткань не куплена, и по вине ателье
         возвращаем всё. Во время первого этапа удерживаем материалы и сделанную работу. Завершённый первый этап не возвращаем.

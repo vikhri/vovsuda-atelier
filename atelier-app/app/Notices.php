@@ -24,7 +24,7 @@ final class Notices
         'proposed' => 'Предложено время примерки', 'moved' => 'Новое время примерки',
         'confirmed' => 'Примерка подтверждена', 'reminder' => 'Напоминание о примерке',
         'ready' => 'Заказ готов', 'unready' => 'Нужна доработка', 'sent' => 'Передан в доставку',
-        'invoice' => 'Выставлен счёт', 'reschedule' => 'Команде: просят перенос',
+        'invoice' => 'Выставлен счёт', 'refund' => 'Возврат оплаты', 'reschedule' => 'Команде: просят перенос',
     ];
     /** Минуты на исправление ошибочной отметки до письма. */
     private const STATUS_DELAY = 10;
@@ -66,6 +66,12 @@ final class Notices
     public static function invoice(int $order, int $invoice): void
     {
         self::add('invoice:'.$invoice, $order, null, self::INVOICE_DELAY);
+    }
+
+    /** ЮKassa вернула деньги. Пока другие части возврата не закончены, письма нет: сумма ещё не итоговая. */
+    public static function refund(int $order): void
+    {
+        self::add('refund:'.$order, $order);
     }
 
     /** Клиентка попросила перенос в кабинете: письмо администраторам. */
@@ -199,7 +205,7 @@ final class Notices
             ->whereIn('state', ['sent', 'skipped'])->whereNotNull('value')->orderByDesc('id');
         $meeting = in_array($topic, ['meeting', 'reminder', 'team'], true) ? DB::table('order_meetings')->find($id) : null;
         $invoice = $topic === 'invoice' ? DB::table('invoices')->find($id) : null;
-        $value = $text = $wish = null;
+        $value = $text = $wish = $told = null;
         // Повторяют старое письмо, а о том же уже есть новая запись: напишет она.
         $stale = DB::table('notices')->where('key', $notice->key)->where('id', '>', $notice->id)->exists()
             // Заказ отменён: о примерках больше не пишем.
@@ -240,6 +246,12 @@ final class Notices
             case 'invoice':
                 $text = $invoice->state === 'open' ? 'invoice' : null;
                 break;
+            case 'refund':
+                $value = Refunds::total($order->id);
+                // «Ещё» — только относительно суммы, о которой клиентка уже получила письмо.
+                $told = (int) $past()->where('state', 'sent')->first()?->value;
+                $text = $value === null || $past()->first()?->value === $value ? null : 'refund';
+                break;
             case 'team':
                 $change = DB::table('order_meeting_changes')->where('meeting_id', $meeting->id)->orderByDesc('id')->first();
                 $value = (string) $change->id;
@@ -275,6 +287,7 @@ final class Notices
             'request' => NoticeTexts::request((int) $id),
             'order', 'ready', 'unready', 'sent' => NoticeTexts::{$text}($order),
             'invoice' => NoticeTexts::invoice($order, $invoice),
+            'refund' => NoticeTexts::refund($order, (int) $value, $told, Refunds::decision($order->id)),
             'reschedule' => NoticeTexts::reschedule($order, $meeting, $wish),
             default => NoticeTexts::{$text}($order, $meeting),
         }] + $letter;

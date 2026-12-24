@@ -104,6 +104,25 @@ final class NoticeTexts
         ]];
     }
 
+    /**
+     * @param int $total возвращено по заказу всего
+     * @param int $told о какой сумме клиентке уже писали
+     * @param object $decision последнее решение о возврате: удержание и его расчёт
+     */
+    public static function refund(object $order, int $total, int $told, object $decision): array
+    {
+        $sum = $told > 0 ? 'ещё '.Terms::money($total - $told).', всего '.Terms::money($total).'. Деньги придут' : Terms::money($total).'. Они придут';
+
+        return ["Возврат по заказу № $order->id", [
+            "Заказ № $order->id ($order->garment) отменён, мы вернули $sum тем же способом, которым вы платили. Возврат занимает до 10 дней, срок зависит от банка.",
+            $decision->withheld > 0
+                ? 'Удержали '.Terms::money($decision->withheld).'. Расчёт: '.rtrim(trim($decision->reason), '.').'.'
+                : 'Из оплаты ничего не удержали.',
+            "Возврат виден в кабинете:\n".self::cabinet(),
+            'Если есть вопросы по расчёту, пожалуйста, позвоните нам: '.self::PHONE.'.',
+        ]];
+    }
+
     /** Команде ателье: без имени и контактов клиентки. */
     public static function reschedule(object $order, object $meeting, ?string $wish): array
     {

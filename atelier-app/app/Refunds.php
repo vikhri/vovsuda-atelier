@@ -170,9 +170,24 @@ final class Refunds
             ]);
             if ($state === 'succeeded') {
                 CrmSync::refund($order, $uuid);
+                Notices::refund($order);
             }
             return $state;
         });
+    }
+
+    /** Сколько вернули по заказу, строкой для журнала писем; null — какая-то часть возврата ещё не закончена. */
+    public static function total(int $order): ?string
+    {
+        $parts = DB::table('refunds')->join('refund_requests', 'refund_requests.id', '=', 'request_id')
+            ->where('order_id', $order)->where('state', '!=', 'dropped')->get(['refunds.amount', 'state']);
+        return $parts->isNotEmpty() && $parts->every(fn ($part) => $part->state === 'succeeded') ? (string) $parts->sum('amount') : null;
+    }
+
+    /** Последнее решение: его удержание — всё, что осталось у ателье. */
+    public static function decision(int $order): object
+    {
+        return DB::table('refund_requests')->where('order_id', $order)->orderByDesc('id')->first(['withheld', 'reason']);
     }
 
     /** @return array{done:int,problems:int} */
