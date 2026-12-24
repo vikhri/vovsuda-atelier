@@ -15,6 +15,6 @@ class NoticeController
         abort_unless(DB::table('notices')->where('id', $id)->exists(), 404);
         DB::table('notices')->where('id', $id)->whereNotNull('error')->whereIn('state', ['pending', 'failed'])
             ->update(['state' => 'pending', 'next_at' => now(), 'attempts' => 0]);
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 }

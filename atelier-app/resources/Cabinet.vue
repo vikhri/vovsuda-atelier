@@ -80,87 +80,89 @@ onUnmounted(() => clearTimeout(timer))
 </script>
 
 <template>
-  <header><nav aria-label="Кабинет">
-    <span class="brand">VOVSUDA</span>
-    <span class="who">{{ email }}</span>
-    <button class="link" @click="router.post('/atelier/kabinet/vyhod')">Выйти</button>
-  </nav></header>
-  <main class="cabinet">
-    <small>Ателье</small>
-    <h1>Мои заказы</h1>
-    <p v-if="!orders.length">По этой почте заказов пока нет. Если вы оставили заявку, мы позвоним, чтобы договориться
-      о консультации, и после неё заказ появится здесь.</p>
-    <article v-for="order in orders" :key="order.id" class="order">
-      <div class="row"><span>Заказ № {{ order.id }}</span><span class="tag">{{ statuses[order.status] }}</span></div>
-      <h2>{{ order.garment }}</h2>
-      <p class="service">{{ services[order.service] ?? order.service }}</p>
-      <div class="row">Дата выдачи <b>{{ day(order.due) }}</b></div>
-      <div class="row">Получение <b>{{ methods[order.handover_method] }}</b></div>
+  <div class="old">
+    <header><nav aria-label="Кабинет">
+      <span class="brand">VOVSUDA</span>
+      <span class="who">{{ email }}</span>
+      <button class="link" @click="router.post('/atelier/kabinet/vyhod')">Выйти</button>
+    </nav></header>
+    <main class="cabinet">
+      <small>Ателье</small>
+      <h1>Мои заказы</h1>
+      <p v-if="!orders.length">По этой почте заказов пока нет. Если вы оставили заявку, мы позвоним, чтобы договориться
+        о консультации, и после неё заказ появится здесь.</p>
+      <article v-for="order in orders" :key="order.id" class="order">
+        <div class="row"><span>Заказ № {{ order.id }}</span><span class="tag">{{ statuses[order.status] }}</span></div>
+        <h2>{{ order.garment }}</h2>
+        <p class="service">{{ services[order.service] ?? order.service }}</p>
+        <div class="row">Дата выдачи <b>{{ day(order.due) }}</b></div>
+        <div class="row">Получение <b>{{ methods[order.handover_method] }}</b></div>
 
-      <section>
-        <div class="row">Стоимость <b>{{ money(order.price) }}</b></div>
-        <template v-if="order.split">
-          <div class="row">Этап 1, до начала работы <b>{{ money(order.deposit) }}</b></div>
-          <div class="row">Этап 2, до выдачи <b>{{ money(order.price - order.deposit) }}</b></div>
-        </template>
-        <div v-if="order.delivery" class="row">Доставка <b>{{ money(order.delivery) }}</b></div>
-        <div v-for="(payment, index) in order.payments" :key="index" class="row">
-          Оплачено {{ day(payment.created_at) }} <b>{{ money(payment.amount) }}</b>
-        </div>
-        <template v-for="(refund, index) in order.refunds" :key="'r' + index">
-          <div class="row">{{ refund.done ? 'Возврат' : 'Возврат, обрабатывается' }} {{ day(refund.created_at) }} <b>{{ money(refund.amount) }}</b></div>
-          <p class="history"><template v-if="refund.withheld">Удержано {{ money(refund.withheld) }}. </template>{{ refund.reason }}</p>
-        </template>
-        <div v-if="!order.cancelled" class="row">Осталось оплатить <b>{{ money(order.balance) }}</b></div>
-        <details v-if="order.terms && order.terms_at" class="terms">
-          <summary>Условия заказа, подтверждены {{ day(order.terms_at) }}</summary>
-          <p>{{ order.terms }}</p>
-        </details>
-      </section>
-
-      <section v-if="order.invoice" class="invoice">
-        <div class="row"><span>Счёт. {{ order.invoice.title }}</span> <b>{{ money(order.invoice.amount) }}</b></div>
-        <p v-if="order.invoice.delivery" class="history">Вместе с доставкой {{ money(order.invoice.delivery) }}</p>
-        <p v-if="checking && order.invoice.started" role="status">Проверяем оплату, это займёт несколько секунд…</p>
-        <form v-if="online" @submit.prevent="open(order)">
-          <template v-if="order.terms && !order.terms_at">
-            <h3>Условия заказа</h3>
-            <p class="text">{{ order.terms }}</p>
-            <label class="choice"><input v-model="agreed[order.id]" type="checkbox" required>
-              <span>Согласен(на) с условиями</span></label>
+        <section>
+          <div class="row">Стоимость <b>{{ money(order.price) }}</b></div>
+          <template v-if="order.split">
+            <div class="row">Этап 1, до начала работы <b>{{ money(order.deposit) }}</b></div>
+            <div class="row">Этап 2, до выдачи <b>{{ money(order.price - order.deposit) }}</b></div>
           </template>
-          <button :disabled="pay.processing">{{ order.invoice.started ? 'Продолжить оплату' : 'Оплатить' }} {{ money(order.invoice.amount) }}</button>
-        </form>
-        <p v-else class="history">Онлайн-оплата пока недоступна. Напишите или позвоните в ателье.</p>
-        <p v-if="pay.hasErrors && paying === order.id" role="alert">{{ (pay.errors as Record<string, string>).pay || 'Обновите страницу' }}</p>
-      </section>
+          <div v-if="order.delivery" class="row">Доставка <b>{{ money(order.delivery) }}</b></div>
+          <div v-for="(payment, index) in order.payments" :key="index" class="row">
+            Оплачено {{ day(payment.created_at) }} <b>{{ money(payment.amount) }}</b>
+          </div>
+          <template v-for="(refund, index) in order.refunds" :key="'r' + index">
+            <div class="row">{{ refund.done ? 'Возврат' : 'Возврат, обрабатывается' }} {{ day(refund.created_at) }} <b>{{ money(refund.amount) }}</b></div>
+            <p class="history"><template v-if="refund.withheld">Удержано {{ money(refund.withheld) }}. </template>{{ refund.reason }}</p>
+          </template>
+          <div v-if="!order.cancelled" class="row">Осталось оплатить <b>{{ money(order.balance) }}</b></div>
+          <details v-if="order.terms && order.terms_at" class="terms">
+            <summary>Условия заказа, подтверждены {{ day(order.terms_at) }}</summary>
+            <p>{{ order.terms }}</p>
+          </details>
+        </section>
 
-      <section v-if="order.meetings.length" class="meetings">
-        <div class="row">Примерки</div>
-        <div v-for="meeting in order.meetings" :key="meeting.id" class="meeting">
-          <div class="row">
-            <b>{{ title(meeting) }} · {{ when(meeting.starts_at) }}</b>
-            <span class="tag" :class="{ alert: meeting.status === 'proposed' }">{{ label(meeting, meetingStatuses) }}</span>
-          </div>
-          <p v-if="meeting.wish" class="history">Вы попросили перенести: «{{ meeting.wish }}». Мы предложим новое время.</p>
-          <div v-if="meeting.actions.length" class="moves">
-            <button v-if="meeting.actions.includes('confirm')" type="button" :disabled="act.processing"
-              @click="run(order, meeting, 'confirm')">Подтвердить</button>
-            <button v-if="meeting.actions.includes('request')" type="button" class="outline" :disabled="act.processing"
-              @click="run(order, meeting, 'request')">Попросить перенос</button>
-          </div>
-          <form v-if="asking === meeting.id" @submit.prevent="run(order, meeting, 'request')">
-            <label>Когда вам удобнее
-              <input v-model="act.note" maxlength="500" placeholder="Например, в субботу утром" required>
-            </label>
-            <button :disabled="act.processing">Отправить</button>
+        <section v-if="order.invoice" class="invoice">
+          <div class="row"><span>Счёт. {{ order.invoice.title }}</span> <b>{{ money(order.invoice.amount) }}</b></div>
+          <p v-if="order.invoice.delivery" class="history">Вместе с доставкой {{ money(order.invoice.delivery) }}</p>
+          <p v-if="checking && order.invoice.started" role="status">Проверяем оплату, это займёт несколько секунд…</p>
+          <form v-if="online" @submit.prevent="open(order)">
+            <template v-if="order.terms && !order.terms_at">
+              <h3>Условия заказа</h3>
+              <p class="text">{{ order.terms }}</p>
+              <label class="choice"><input v-model="agreed[order.id]" type="checkbox" required>
+                <span>Согласен(на) с условиями</span></label>
+            </template>
+            <button :disabled="pay.processing">{{ order.invoice.started ? 'Продолжить оплату' : 'Оплатить' }} {{ money(order.invoice.amount) }}</button>
           </form>
-          <p v-if="act.hasErrors && meeting.actions.length" role="alert">
-            {{ act.errors.action || 'Напишите, когда вам удобнее' }}</p>
-        </div>
-      </section>
-    </article>
-    <p class="history">Есть вопрос по заказу? Позвоните или напишите в ателье.</p>
-    <p class="history">{{ stand ? 'Закрытый стенд' : 'Локальная версия' }} · Только тестовые данные</p>
-  </main>
+          <p v-else class="history">Онлайн-оплата пока недоступна. Напишите или позвоните в ателье.</p>
+          <p v-if="pay.hasErrors && paying === order.id" role="alert">{{ (pay.errors as Record<string, string>).pay || 'Обновите страницу' }}</p>
+        </section>
+
+        <section v-if="order.meetings.length" class="meetings">
+          <div class="row">Примерки</div>
+          <div v-for="meeting in order.meetings" :key="meeting.id" class="meeting">
+            <div class="row">
+              <b>{{ title(meeting) }} · {{ when(meeting.starts_at) }}</b>
+              <span class="tag" :class="{ alert: meeting.status === 'proposed' }">{{ label(meeting, meetingStatuses) }}</span>
+            </div>
+            <p v-if="meeting.wish" class="history">Вы попросили перенести: «{{ meeting.wish }}». Мы предложим новое время.</p>
+            <div v-if="meeting.actions.length" class="moves">
+              <button v-if="meeting.actions.includes('confirm')" type="button" :disabled="act.processing"
+                @click="run(order, meeting, 'confirm')">Подтвердить</button>
+              <button v-if="meeting.actions.includes('request')" type="button" class="outline" :disabled="act.processing"
+                @click="run(order, meeting, 'request')">Попросить перенос</button>
+            </div>
+            <form v-if="asking === meeting.id" @submit.prevent="run(order, meeting, 'request')">
+              <label>Когда вам удобнее
+                <input v-model="act.note" maxlength="500" placeholder="Например, в субботу утром" required>
+              </label>
+              <button :disabled="act.processing">Отправить</button>
+            </form>
+            <p v-if="act.hasErrors && meeting.actions.length" role="alert">
+              {{ act.errors.action || 'Напишите, когда вам удобнее' }}</p>
+          </div>
+        </section>
+      </article>
+      <p class="history">Есть вопрос по заказу? Позвоните или напишите в ателье.</p>
+      <p class="history">{{ stand ? 'Закрытый стенд' : 'Локальная версия' }} · Только тестовые данные</p>
+    </main>
+  </div>
 </template>

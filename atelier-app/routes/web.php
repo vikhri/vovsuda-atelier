@@ -18,7 +18,10 @@ use Illuminate\Support\Str;
 use Inertia\Inertia;
 
 Route::prefix('atelier')->group(function () {
-    Route::get('login', fn () => Auth::check() ? redirect('/atelier') : Inertia::render('Login', ['stand' => app()->environment('staging')]))->name('login');
+    // Главная ателье, без входа.
+    Route::get('/', fn () => Inertia::render('Landing', ['stand' => app()->environment('staging')]));
+
+    Route::get('login', fn () => Auth::check() ? redirect('/atelier/orders') : Inertia::render('Login', ['stand' => app()->environment('staging')]))->name('login');
     Route::post('login', function (Request $request) {
         $credentials = $request->validate(['email' => 'required|email', 'password' => 'required|string']);
         $credentials['email'] = Str::lower(trim($credentials['email']));
@@ -27,7 +30,7 @@ Route::prefix('atelier')->group(function () {
             return back()->withErrors(['email' => 'Проверьте почту и пароль']);
         }
         StaffSession::start($request, $employee);
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     })->middleware('throttle:atelier-login');
 
     // Ссылка-приглашение и ссылка для нового пароля, без входа.
@@ -62,7 +65,7 @@ Route::prefix('atelier')->group(function () {
             StaffSession::end($request);
             return redirect('/atelier/login');
         });
-        Route::get('/', [OrderController::class, 'index']);
+        Route::get('orders', [OrderController::class, 'index']);
         Route::post('orders', [OrderController::class, 'store']);
         Route::post('orders/{id}/email', [OrderController::class, 'email'])->whereNumber('id');
         Route::post('orders/{id}/invoices', [BillingController::class, 'invoice'])->whereNumber('id');

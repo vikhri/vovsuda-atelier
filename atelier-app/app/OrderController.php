@@ -264,7 +264,7 @@ class OrderController
                 ]);
             }
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Почта для кабинета клиентки. Смена сразу меняет, кто видит заказ, и пишется в историю. */
@@ -285,7 +285,7 @@ class OrderController
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     public function stage(Request $request, int $id)
@@ -313,7 +313,7 @@ class OrderController
             }
             Orders::moveStage($order, $data['to'], $request->user()->id);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Возврат последнего действующего перехода. В истории остаются обе записи. */
@@ -337,6 +337,6 @@ class OrderController
             }
             Orders::moveStage($order, $top->from_stage, $request->user()->id, $top->id);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 }

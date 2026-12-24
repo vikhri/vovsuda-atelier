@@ -42,7 +42,7 @@ try {
     page.on('response', r => { if (r.status() >= 400) console.error(r.status(), r.url()) })
     await page.route('**/*', route => route.request().url().startsWith(base)
       ? route.continue() : route.abort())
-    await page.goto(base + '/')
+    await page.goto(base + '/orders')
     assert.equal(page.url(), base + '/login')
     await page.getByLabel('Почта').fill(role + '@atelier.test')
     await page.getByLabel('Пароль').fill('demo-' + role)
@@ -55,7 +55,7 @@ try {
     return page
   }
   const queue = async page => {
-    const response = await page.request.get(base, { headers: { 'X-Inertia': 'true' } })
+    const response = await page.request.get(base + '/orders', { headers: { 'X-Inertia': 'true' } })
     assert.equal(response.status(), 200)
     return (await response.json()).props.orders
   }
@@ -415,9 +415,41 @@ try {
   const guest = await browser.newPage({ viewport: { width: 360, height: 800 } })
   guest.setDefaultTimeout(6500)
   guest.on('pageerror', console.error)
-  await guest.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort())
-  await guest.goto(base + '/zayavka?utm_source=test-ads&utm_campaign=spring')
-  assert(guest.url().startsWith(base + '/zayavka'))
+  const outside = []
+  await guest.route('**/*', route => {
+    if (route.request().url().startsWith(base)) return route.continue()
+    outside.push(route.request().url())
+    return route.abort()
+  })
+  // Главная ателье: без входа, шапка и подвал ведут на сайт, но ничего с него не загружают.
+  await guest.goto(base + '/?utm_source=test-ads&utm_campaign=spring')
+  await guest.getByRole('heading', { name: /Сошьём и.подгоним по.вашей фигуре/ }).waitFor()
+  assert.equal(await guest.getByRole('banner').getByRole('link', { name: 'VOVSUDA' }).getAttribute('href'), 'https://vovsuda.com/')
+  assert.equal(await guest.locator('form[role=search]').getAttribute('action'), 'https://vovsuda.com/catalog/')
+  assert.equal(await guest.getByRole('link', { name: 'Мои заказы' }).getAttribute('href'), '/atelier/kabinet')
+  await guest.getByRole('button', { name: 'Меню' }).click()
+  const side = guest.getByRole('dialog', { name: 'Меню сайта' })
+  await side.getByText('Покупателям').click()
+  assert.equal(await side.getByRole('link', { name: 'Возврат' }).getAttribute('href'), 'https://vovsuda.com/help/warranty/')
+  await guest.keyboard.press('Escape')
+  await side.waitFor({ state: 'hidden' })
+  await guest.getByRole('contentinfo').getByText('Стилистам').click()
+  await guest.getByRole('contentinfo').getByRole('link', { name: 'Политика конфиденциальности' }).waitFor()
+  for (const width of [360, 768, 1024, 1440]) {
+    await guest.setViewportSize({ width, height: 800 })
+    assert(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'главная, ширина ' + width)
+  }
+  await guest.getByRole('button', { name: 'Каталог' }).click()
+  await guest.getByRole('link', { name: 'Верхняя одежда' }).waitFor()
+  await guest.keyboard.press('Escape')
+  await guest.getByRole('link', { name: 'Верхняя одежда' }).waitFor({ state: 'hidden' })
+  await guest.setViewportSize({ width: 360, height: 800 })
+  assert.deepEqual(outside, [])
+  // Модель и путь с главной подставляются в заявку, рекламные метки не теряются.
+  assert.equal(new URL(await guest.getByRole('link', { name: /Водолазка плиссе/ }).getAttribute('href'), base).searchParams.get('garment'), 'Водолазка плиссе')
+  await guest.getByRole('link', { name: /Своя идея/ }).click()
+  await guest.waitForURL(base + '/zayavka?**')
+  assert.equal(await guest.getByLabel('Что нужно сделать').inputValue(), 'custom')
   const wanted = 'Заявочное платье ' + randomUUID().slice(0, 8)
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
   const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')
@@ -467,7 +499,7 @@ try {
   assert.equal((await apply({ garment: direct + ' ловушка', website: 'https://spam.test' }, [], false))[0], 302)
   assert.equal((await apply({ garment: direct + ' быстро' }, [], false))[0], 302)
 
-  const requestsOf = async () => (await (await admin.request.get(base, { headers: { 'X-Inertia': 'true' } })).json()).props.requests
+  const requestsOf = async () => (await (await admin.request.get(base + '/orders', { headers: { 'X-Inertia': 'true' } })).json()).props.requests
   let requests = await requestsOf()
   const sent = requests.find(r => r.id === requestId)
   assert.deepEqual([sent.garment, sent.service, sent.status, sent.heard_from, sent.desired_date.slice(0, 10), sent.utm],
@@ -481,7 +513,7 @@ try {
   assert.deepEqual([sent.no_telegram, directRequest.no_telegram], [true, false])
 
   // Вложения: гостю — вход, мастеру до заказа — 403, администратору — файл с защитными заголовками.
-  assert(!('requests' in (await (await master.request.get(base, { headers: { 'X-Inertia': 'true' } })).json()).props))
+  assert(!('requests' in (await (await master.request.get(base + '/orders', { headers: { 'X-Inertia': 'true' } })).json()).props))
   assert.equal((await guest.request.get(base + sent.files[0].url.slice('/atelier'.length), { maxRedirects: 0 })).status(), 302)
   assert.equal((await master.request.get(base + sent.files[0].url.slice('/atelier'.length))).status(), 403)
   const image = await admin.request.get(base + sent.files[0].url.slice('/atelier'.length))
@@ -522,7 +554,7 @@ try {
       ['attachments','attention','can_meet','cancelled','customer','due','frozen','garment','handover','history','id','meetings','moves',
         'notes','phone','reference','service','stage','undo'])
   }
-  const html = await (await master.request.get(base)).text()
+  const html = await (await master.request.get(base + '/orders')).text()
   assert(!/price|deposit|payments|balance|shipment|1300051|0000-0000-42/.test(html))
   for (const action of ['invoices', 'invoices/1/revoke', 'price', 'cancel', 'restore', 'refunds', 'refunds/1/retry', 'receipts/1/retry', 'receipts/1/manual']) {
     assert.equal(await post(master, '/orders/' + initial.id + '/' + action, { kind: 'full', work: 1, delivery: '0' }), 403)
@@ -545,7 +577,7 @@ try {
     assert.equal(response.status(), 200)
     return (await response.json()).props
   }
-  const statusOf = async page => (await page.request.get(base, { maxRedirects: 0 })).status()
+  const statusOf = async page => (await page.request.get(base + '/orders', { maxRedirects: 0 })).status()
   const setPassword = async (page, url, password, button) => {
     await page.goto(url)
     await page.getByLabel('Пароль, не короче 10 символов').fill(password)
@@ -824,7 +856,7 @@ try {
   assert.equal(await post(client, mineMeeting + view.meetings[0].id, { action: 'request', from: 'confirmed', note: 'Ещё' }), 302)
   assert.equal((await byId(admin, ownOrder.id)).meetings[0].history.length, 3)
   assert.equal(await post(client, '/orders/' + ownOrder.id + '/invoices', { kind: 'stage2', work: 1, delivery: '0' }), 401)
-  assert.equal((await client.request.get(base + '/', { maxRedirects: 0 })).status(), 302)
+  assert.equal((await client.request.get(base + '/orders', { maxRedirects: 0 })).status(), 302)
   assert.equal((await byId(admin, otherOrder.id)).meetings[0].status, 'proposed')
   assert.equal(await cabinet(admin), 302)
   assert.equal(await post(master, '/orders/' + ownOrder.id + '/email', { email: stranger }), 403)
@@ -964,7 +996,7 @@ try {
     assert.deepEqual(inCrm(lost)[0].statuses, ['atelier-sewing'])
     assert.deepEqual(paid(lost), [100, 12900.51])
     crm.statuses['atelier-fixes'] = { code: 'atelier-fixes', active: true }
-    await admin.goto(base + '/')
+    await admin.goto(base + '/orders')
     await admin.getByText(lost.garment, { exact: true }).click()
     await admin.locator('details[open] .crm').getByRole('button', { name: 'Повторить' }).click()
     await until(async () => (await crmState(lost)).state === 'retry')
@@ -981,7 +1013,7 @@ try {
     assert.equal((await crmState(doubtful)).candidates.length, 2)
     assert.equal(inCrm(doubtful).length, 0)
     assert.equal(await post(admin, '/orders/' + doubtful.id + '/crm/customer', { customer: known.id }), 422)
-    await admin.goto(base + '/')
+    await admin.goto(base + '/orders')
     await admin.getByText(doubtful.garment, { exact: true }).click()
     await admin.locator('details[open] .crm').getByRole('button', { name: 'Почтова' }).click()
     await until(async () => (await crmState(doubtful)).state === 'waiting')
@@ -1032,7 +1064,7 @@ try {
       assert.equal(await back(order.id, '5000', { available: 100 }), 422)
       assert.equal(kassa.refunds.length, 0)
       // Вернуть 29 500: последний платёж целиком и 12 000 из первого. Второй ответ теряется и находится поиском, без второго возврата.
-      await admin.goto(base + '/')
+      await admin.goto(base + '/orders')
       await admin.getByText(order.garment, { exact: true }).click()
       await admin.locator('details[open]').getByLabel('Удержать').fill('5000')
       await admin.locator('details[open]').getByLabel('Расчёт удержания').fill('Ткань 3 000 ₽, лекала 2 000 ₽')
@@ -1053,7 +1085,7 @@ try {
         ['done', 2950000, 500000, 500000, false])
       await sync()
       // Форма повторного возврата спрятана за ссылкой: удержанное не вернуть случайно.
-      await admin.goto(base + '/')
+      await admin.goto(base + '/orders')
       await admin.getByText(order.garment, { exact: true }).click()
       assert.equal(await admin.locator('details[open]').getByLabel('Удержать').count(), 0)
       await admin.locator('details[open]').getByRole('button', { name: 'Вернуть ещё' }).click()
@@ -1446,7 +1478,7 @@ try {
     assert.equal(await resend(), 302)
     assert.equal((await billing(repair)).receipts.at(-1).error, 'Касса не смогла зарегистрировать чек')
     kassa.receipt = 'succeeded'
-    await admin.goto(base + '/')
+    await admin.goto(base + '/orders')
     await admin.getByText('Чек: ремонт ' + tag, { exact: true }).click()
     assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await admin.locator('details[open]').getByRole('button', { name: 'Отправить чек снова' }).click()
@@ -1455,7 +1487,7 @@ try {
     assert.equal(await resend(), 302)
     await cron(30)
     assert.equal(kassa.receipts.length, total)
-    assert(!/receipts|full_payment/.test(await (await master.request.get(base)).text()))
+    assert(!/receipts|full_payment/.test(await (await master.request.get(base + '/orders')).text()))
 
     // Чек предоплаты завис на сутки: видно администратору. Зарегистрированный позже закрывает повторная проверка,
     // оформленный прямо в кассе — отметка администратора.
@@ -1476,7 +1508,7 @@ try {
     await settle(byHand)
     await cron()
     assert.deepEqual(await states(byHand), [['payment', 100000, 'failed']])
-    await admin.goto(base + '/')
+    await admin.goto(base + '/orders')
     await admin.getByText('Чек: вручную ' + tag, { exact: true }).click()
     await admin.locator('details[open]').getByRole('button', { name: 'Чек оформлен в кассе вручную' }).click()
     await until(async () => (await states(byHand))[0][2] === 'manual')
@@ -1488,17 +1520,17 @@ try {
     assert.equal(await mark(late, 'issue'), 302)
     assert.deepEqual(await states(late), [])
     base = plain
-    await admin.goto(base + '/')
+    await admin.goto(base + '/orders')
   }
 
   // Выход завершает сессию на сервере: прежняя cookie не действует, сессия мастера не затронута.
   const adminCookies = await admin.context().cookies()
   await admin.getByText('Выйти').click()
   await admin.getByText('Вход в ателье').waitFor()
-  assert.equal((await admin.request.get(base, { maxRedirects: 0 })).status(), 302)
+  assert.equal((await admin.request.get(base + '/orders', { maxRedirects: 0 })).status(), 302)
   const replay = await browser.newContext()
   await replay.addCookies(adminCookies)
-  assert.equal((await replay.request.get(base, { maxRedirects: 0 })).status(), 302)
+  assert.equal((await replay.request.get(base + '/orders', { maxRedirects: 0 })).status(), 302)
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)

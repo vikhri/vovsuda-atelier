@@ -49,7 +49,7 @@ class HandoverController
             }
             Notices::status($id);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Возврат последней отметки выдачи или входящей доставки. В истории остаются обе записи. */
@@ -83,7 +83,7 @@ class HandoverController
             }
             Notices::status($id);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     public function method(Request $request, int $id)
@@ -113,7 +113,7 @@ class HandoverController
             }
             self::record($id, 'handover_method', $order->handover_method, $method, $request->user()->id);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 
     /** Регистрация отправления: служба и номер. Необязательна и не меняет состояние. */
@@ -134,6 +134,6 @@ class HandoverController
             DB::table('orders')->where('id', $id)->update(['shipment' => $shipment]);
             self::record($id, 'shipment', $order->shipment, $shipment, $request->user()->id);
         });
-        return redirect('/atelier');
+        return redirect('/atelier/orders');
     }
 }
