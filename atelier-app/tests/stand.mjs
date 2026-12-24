@@ -33,7 +33,7 @@ try {
     await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
     await page.goto(base + '/orders')
     assert.equal(page.url(), base + '/login')
-    await page.getByText('Закрытый стенд · Только тестовые данные').waitFor()
+    await page.getByText('Закрытый стенд · Только вымышленные данные').waitFor()
     await page.getByLabel('Почта').fill(accounts[role][0])
     await page.getByLabel('Пароль').fill(accounts[role][1])
     await page.getByText('Войти').click()
