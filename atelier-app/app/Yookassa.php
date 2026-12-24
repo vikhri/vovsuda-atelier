@@ -28,7 +28,7 @@ final class Yookassa
     }
 
     /** Повтор с тем же ключом и данными в течение 24 часов возвращает тот же платёж. */
-    public static function create(string $key, int $kopecks, string $description, string $return): array
+    public static function create(string $key, int $kopecks, string $description, string $return, ?array $receipt = null): array
     {
         return self::call('post', 'payments', [
             'amount' => ['value' => self::value($kopecks), 'currency' => 'RUB'],
@@ -36,7 +36,7 @@ final class Yookassa
             'confirmation' => ['type' => 'redirect', 'return_url' => $return],
             'description' => mb_substr($description, 0, 128),
             'metadata' => ['attempt' => $key],
-        ], $key);
+        ] + ($receipt ? ['receipt' => $receipt] : []), $key);
     }
 
     public static function payment(string $id): array
@@ -44,14 +44,14 @@ final class Yookassa
         return self::call('get', 'payments/'.rawurlencode($id));
     }
 
-    public static function refund(string $key, string $payment, int $kopecks, string $description): array
+    public static function refund(string $key, string $payment, int $kopecks, string $description, ?array $receipt = null): array
     {
         return self::call('post', 'refunds', [
             'payment_id' => $payment,
             'amount' => ['value' => self::value($kopecks), 'currency' => 'RUB'],
             'description' => mb_substr($description, 0, 250),
             'metadata' => ['refund' => $key],
-        ], $key);
+        ] + ($receipt ? ['receipt' => $receipt] : []), $key);
     }
 
     public static function refundInfo(string $id): array
@@ -64,6 +64,31 @@ final class Yookassa
     {
         $list = self::call('get', 'refunds', ['payment_id' => $payment, 'limit' => 100]);
         return collect($list['items'])->first(fn ($row) => ($row['metadata']['refund'] ?? null) === $key);
+    }
+
+    /** Закрывающий чек: зачёт предоплаты после выдачи. */
+    public static function close(string $key, array $receipt): array
+    {
+        return self::call('post', 'receipts', $receipt, $key);
+    }
+
+    public static function receipt(string $id): array
+    {
+        return self::call('get', 'receipts/'.rawurlencode($id));
+    }
+
+    /** Закрывающий чек платежа, созданный попыткой, ответ на которую потерялся. */
+    public static function findClosing(string $payment): ?array
+    {
+        $list = self::call('get', 'receipts', ['payment_id' => $payment, 'limit' => 100]);
+        return collect($list['items'])->first(function ($row) {
+            if ($row['type'] !== 'payment' || $row['status'] === 'canceled') {
+                return false;
+            }
+            // Без признака расчёта чек предоплаты от закрывающего не отличить. Лучше остановиться, чем отправить второй.
+            $mode = $row['items'][0]['payment_mode'] ?? throw new YookassaError("В чеке $row[id] нет признака расчёта");
+            return $mode === 'full_payment';
+        });
     }
 
     /** Сумма строкой, как её ждёт и возвращает API: 17000.00 */

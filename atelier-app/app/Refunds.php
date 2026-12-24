@@ -37,6 +37,12 @@ final class Refunds
             ->where('order_id', $order)->whereIn('state', self::LIVE)->exists();
     }
 
+    /** Решение о возврате уже есть: закрывающий чек зависит от него, а не от выдачи. */
+    public static function decided(int $order): bool
+    {
+        return DB::table('refund_requests')->where('order_id', $order)->exists();
+    }
+
     public static function any(int $order): bool
     {
         return DB::table('refunds')->join('refund_requests', 'refund_requests.id', '=', 'request_id')
@@ -74,10 +80,12 @@ final class Refunds
                 Orders::reject('withheld', 'ЮKassa не возвращает и не оставляет по платежу меньше 1 ₽. Измените удержание');
             }
             if ($amount > 0) {
-                $parts[] = ['payment_uuid' => $payment['uuid'], 'amount' => $amount];
+                $parts[] = ['payment_uuid' => $payment['uuid'], 'amount' => $amount,
+                    'receipt' => Receipts::refund($order, $payment['uuid'], $amount)];
             }
             $left -= $amount;
         }
+        Receipts::reopen($order->id);
         // Несостоявшиеся части прошлого решения заменяет новое.
         DB::table('refunds')->where('state', 'failed')
             ->whereIn('request_id', DB::table('refund_requests')->where('order_id', $order->id)->pluck('id'))
@@ -131,7 +139,8 @@ final class Refunds
             $searching = false;
             DB::table('refunds')->where('uuid', $uuid)->update(['attempted_at' => now()]);
             return self::apply($uuid, $payment, $found
-                ?? Yookassa::refund($uuid, $payment, $refund->amount, "Ателье, возврат по платежу $refund->payment_uuid"));
+                ?? Yookassa::refund($uuid, $payment, $refund->amount, "Ателье, возврат по платежу $refund->payment_uuid",
+                    $refund->receipt ? json_decode($refund->receipt, true) : null));
         } catch (YookassaError $e) {
             Log::warning('ЮKassa: '.$e->getMessage());
             // Окончателен только отказ в создании. Если не удалось найти или прочитать возврат, он мог уже пройти.
@@ -170,6 +179,10 @@ final class Refunds
             ]);
             if ($state === 'succeeded') {
                 CrmSync::refund($order, $uuid);
+                Receipts::refunded($order, $refund, $answer);
+                if (self::total($order) !== null) {
+                    Receipts::close($order, 0); // Вернули всё, что решили: остальное удержано.
+                }
                 Notices::refund($order);
             }
             return $state;

@@ -50,6 +50,10 @@ function sendRefund() {
 // После первого решения форма спрятана: удержанное не вернуть случайно.
 const more = ref(false)
 const again = (id: number) => act.post(url('refunds/' + id + '/retry'), opts)
+const RECEIPT = { payment: 'предоплата', refund: 'возврат', closing: 'полный расчёт' }
+const RECEIPT_STATE = { new: 'ждёт отправки', pending: 'регистрируется', succeeded: 'зарегистрирован', failed: 'не прошёл',
+  manual: 'оформлен вручную' }
+const receipt = (id: number, action: 'retry' | 'manual') => act.post(url('receipts/' + id + '/' + action), opts)
 const manual = computed(() => props.billing.payments.filter(p => p.manual).reduce((sum, p) => sum + p.amount, 0))
 const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as Record<string, string>) })[0])
 </script>
@@ -84,13 +88,29 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
         <button type="button" class="outline" :disabled="act.processing" @click="again(part.id)">Повторить возврат</button>
       </div>
     </template>
+    <template v-for="item in billing.receipts" :key="item.id">
+      <div class="row">
+        <span>Чек, {{ RECEIPT[item.kind] }} {{ money(item.amount) }}</span>
+        <b :class="{ alert: item.state === 'failed' }">{{ RECEIPT_STATE[item.state] }}</b>
+      </div>
+      <div v-if="item.error" class="moves">
+        <span role="alert">{{ item.error }}</span>
+        <template v-if="item.state === 'failed'">
+          <button type="button" class="outline" :disabled="act.processing" @click="receipt(item.id, 'retry')">
+            {{ item.kind === 'closing' ? 'Отправить чек снова' : 'Проверить чек снова' }}</button>
+          <button type="button" class="link" :disabled="act.processing" @click="receipt(item.id, 'manual')">Чек оформлен в кассе вручную</button>
+        </template>
+      </div>
+    </template>
     <button v-if="billing.refundable && billing.refunds.length" type="button" class="link" :aria-expanded="more" @click="more = !more">
       {{ billing.refunds.some(item => item.returned) ? 'Вернуть ещё' : 'Изменить сумму возврата' }}</button>
     <form v-if="billing.refundable && (more || !billing.refunds.length)" class="refund" @submit.prevent="sendRefund">
       <h3>Вернуть деньги</h3>
       <p class="history">Можно вернуть {{ money(billing.refundable) }}. До начала работы, если ткань не куплена, и по вине ателье
         возвращаем всё. Во время первого этапа удерживаем материалы и сделанную работу. Завершённый первый этап не возвращаем.
-        <template v-if="manual">Внесённые вручную {{ money(manual) }} через ЮKassa вернуть нельзя.</template></p>
+        <template v-if="manual">Внесённые вручную {{ money(manual) }} через ЮKassa вернуть нельзя.</template>
+        <template v-if="billing.receipts.length && !billing.refunds.length">Верните деньги до отметки о выдаче: после неё на всю
+          оставшуюся сумму уйдёт чек «полный расчёт».</template></p>
       <label>Удержать, ₽ · если вернуть всё, поставьте 0
         <input v-model="refund.withheld" inputmode="decimal" required></label>
       <label>Расчёт удержания · его увидит клиент

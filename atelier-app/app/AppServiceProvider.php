@@ -125,6 +125,9 @@ class AppServiceProvider extends ServiceProvider
                 $kassa !== '' => Yookassa::config('100500', 'test_key', $kassa),
                 default => null,
             },
+            // Тест включает чеки строкой «on,<налоговый режим>,<НДС>».
+            'atelier.receipts' => $env === 'local' ? self::receipts()
+                : Receipts::config(...array_pad(explode(',', (string) getenv('ATELIER_TEST_RECEIPTS')), 3, '')),
         ];
     }
 
@@ -165,6 +168,7 @@ class AppServiceProvider extends ServiceProvider
                 'CRM_PAYMENT_TYPE', 'CRM_PAYMENT_STATUS', 'CRM_REFUND_STATUS', 'CRM_CANCELLED_STATUS',
             ], array_map(fn ($key) => (string) env($key), $keys))),
             'atelier.yookassa' => self::yookassa(),
+            'atelier.receipts' => self::receipts(),
         ];
     }
 
@@ -172,6 +176,12 @@ class AppServiceProvider extends ServiceProvider
     private static function yookassa(): ?array
     {
         return Yookassa::config((string) env('YOOKASSA_SHOP_ID'), (string) env('YOOKASSA_SECRET_KEY'));
+    }
+
+    /** Чеки. Пустой RECEIPTS их выключает. */
+    private static function receipts(): ?array
+    {
+        return Receipts::config((string) env('RECEIPTS'), (string) env('RECEIPT_TAX_SYSTEM'), (string) env('RECEIPT_VAT_CODE'));
     }
 
     /** Подключение к RetailCRM: коды магазина, типа заказа, статусов и оплаты — из справочников CRM. */

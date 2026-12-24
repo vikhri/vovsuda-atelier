@@ -6,6 +6,7 @@ use App\CrmError;
 use App\CrmSync;
 use App\Employee;
 use App\Notices;
+use App\Receipts;
 use App\Refunds;
 use App\Yookassa;
 use Illuminate\Support\Carbon;
@@ -79,8 +80,23 @@ Artisan::command('atelier:crm-sync {--limit=200 : событий за запус
     return 0;
 })->purpose('Передать заказы, статусы и платежи в RetailCRM');
 
-// Cron раз в минуту: оплаты, о которых не дошло уведомление, и незавершённые возвраты. Без ключей ЮKassa ничего не делает.
-Artisan::command('atelier:payments {--limit=50 : попыток за запуск}', function () {
+// Перевести часы командой --at. Работает только в локальной сборке и тесте.
+$shift = function (?string $at): bool {
+    if ($at && !app()->environment('local', 'testing')) {
+        return false;
+    }
+    if ($at) {
+        Carbon::setTestNow(Carbon::parse($at, 'UTC'));
+    }
+    return true;
+};
+
+// Cron раз в минуту: оплаты, о которых не дошло уведомление, незавершённые возвраты и чеки. Без ключей ЮKassa ничего не делает.
+Artisan::command('atelier:payments {--limit=50 : попыток за запуск} {--at= : который сейчас час, UTC}', function () use ($shift) {
+    if (!$shift($this->option('at'))) {
+        $this->error('--at только для локальной проверки');
+        return 1;
+    }
     if (!Yookassa::enabled()) {
         return 0;
     }
@@ -92,17 +108,18 @@ Artisan::command('atelier:payments {--limit=50 : попыток за запус�
     if ($done || $problems) {
         $this->info("ЮKassa: возвращено $done, с ошибкой $problems");
     }
+    ['done' => $done, 'problems' => $problems] = Receipts::run((int) $this->option('limit'));
+    if ($done || $problems) {
+        $this->info("ЮKassa: чеков зарегистрировано $done, с ошибкой $problems");
+    }
     return 0;
-})->purpose('Проверить незавершённые оплаты и возвраты в ЮKassa');
+})->purpose('Проверить незавершённые оплаты, возвраты и чеки в ЮKassa');
 
 // Cron раз в минуту. --at переводит часы и работает только в локальной сборке и тесте.
-Artisan::command('atelier:notify {--limit=100 : писем за запуск} {--at= : который сейчас час, UTC}', function () {
-    if ($at = $this->option('at')) {
-        if (!app()->environment('local', 'testing')) {
-            $this->error('--at только для локальной проверки');
-            return 1;
-        }
-        Carbon::setTestNow(Carbon::parse($at, 'UTC'));
+Artisan::command('atelier:notify {--limit=100 : писем за запуск} {--at= : который сейчас час, UTC}', function () use ($shift) {
+    if (!$shift($this->option('at'))) {
+        $this->error('--at только для локальной проверки');
+        return 1;
     }
     ['sent' => $sent, 'problems' => $problems] = Notices::run((int) $this->option('limit'));
     if ($sent || $problems) {
