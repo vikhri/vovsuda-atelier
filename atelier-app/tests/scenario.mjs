@@ -470,7 +470,7 @@ try {
   await guest.getByLabel('Изделие', { exact: true }).fill(wanted)
   await guest.getByLabel('Имя и фамилия').fill('Вера Заявкина')
   await guest.getByLabel('Телефон').fill('+7 000 000-00-07')
-  await guest.getByLabel('Почта').fill('Vera.Zayavkina@Example.test')
+  await guest.getByLabel('Почта').fill(veraMail.toUpperCase())
   await guest.getByLabel('Когда нужно изделие').fill('2031-06-01')
   await guest.getByLabel('Пожелания').fill('Длина миди')
   await guest.getByLabel('Ссылка на пример').fill('https://example.test/look')
