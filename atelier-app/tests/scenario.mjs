@@ -521,7 +521,7 @@ try {
   }
   const html = await (await master.request.get(base)).text()
   assert(!/price|deposit|payments|balance|shipment|1300051|0000-0000-42/.test(html))
-  for (const action of ['invoices', 'invoices/1/revoke', 'price', 'cancel', 'restore', 'refunds', 'refunds/1/retry', 'receipts/1/retry']) {
+  for (const action of ['invoices', 'invoices/1/revoke', 'price', 'cancel', 'restore', 'refunds', 'refunds/1/retry', 'receipts/1/retry', 'receipts/1/manual']) {
     assert.equal(await post(master, '/orders/' + initial.id + '/' + action, { kind: 'full', work: 1, delivery: '0' }), 403)
   }
   assert.equal(await post(master, '/orders', { role: 'admin' }), 403)
@@ -1370,10 +1370,10 @@ try {
     const back = async (order, withheld) => post(admin, '/orders/' + order + '/refunds',
       { withheld, available: (await billing(order)).refundable, reason: 'Ткань' })
     assert.equal(await post(admin, '/orders/' + id + '/cancel', { reason: 'Отказ' }), 302)
-    assert.equal(await back(id, '0'), 302)
-    assert.deepEqual(kassa.bodies.slice(-2).map(b => lines(b.receipt).map(l => l.slice(1))),
-      [[['17000.00', 7, 'full_payment'], ['500.00', 7, 'full_payment']], [['17000.00', 7, 'full_payment']]])
-    assert.deepEqual((await states(id)).slice(4), [['refund', 1750000, 'succeeded'], ['refund', 1700000, 'succeeded']])
+    assert.equal(await back(id, '5000'), 302)
+    assert.deepEqual(kassa.bodies.slice(-2).map(b => b.receipt && lines(b.receipt).map(l => l.slice(1))),
+      [undefined, [['12000.00', 7, 'full_payment']]])
+    assert.deepEqual((await states(id)).slice(4), [['refund', 1750000, 'succeeded'], ['refund', 1200000, 'succeeded']])
 
     // Возврат до выдачи: доставка возвращается первой, целый платёж — без данных чека, остаток — снова с чеком.
     const dropped = await place('отмена')
@@ -1406,7 +1406,7 @@ try {
     kassa.receipt = 'canceled'
     const resend = async () => post(admin, '/orders/' + repair + '/receipts/' + (await billing(repair)).receipts.at(-1).id + '/retry', {})
     assert.equal(await resend(), 302)
-    assert.equal((await billing(repair)).receipts.at(-1).error, 'ЮKassa не смогла зарегистрировать чек')
+    assert.equal((await billing(repair)).receipts.at(-1).error, 'Касса не смогла зарегистрировать чек')
     kassa.receipt = 'succeeded'
     await admin.goto(base + '/')
     await admin.getByText('Чек: ремонт ' + tag, { exact: true }).click()
@@ -1419,16 +1419,32 @@ try {
     assert.equal(kassa.receipts.length, total)
     assert(!/receipts|full_payment/.test(await (await master.request.get(base)).text()))
 
-    // Чек предоплаты завис на три дня: видно администратору, после регистрации повторная проверка его закрывает.
+    // Чек предоплаты завис на сутки: видно администратору. Зарегистрированный позже закрывает повторная проверка,
+    // оформленный прямо в кассе — отметка администратора.
     const stuck = await place('завис', { service: 'repair', price: '1000', deposit: '0' })
     await ready(stuck)
     kassa.receipt = 'pending'
     await settle(stuck)
-    await cron(3 * 1440 + 1)
-    assert.match((await billing(stuck)).receipts[0].error, /за три дня/)
+    await cron(1439)
+    assert.deepEqual(await states(stuck), [['payment', 100000, 'pending']])
+    await cron(1441)
+    assert.match((await billing(stuck)).receipts[0].error, /за сутки/)
     kassa.payments.at(-1).receipt_registration = kassa.receipt = 'succeeded'
     assert.equal(await post(admin, '/orders/' + stuck + '/receipts/' + (await billing(stuck)).receipts[0].id + '/retry', {}), 302)
     assert.deepEqual(await states(stuck), [['payment', 100000, 'succeeded']])
+    kassa.receipt = 'canceled'
+    const byHand = await place('вручную', { service: 'repair', price: '1000', deposit: '0' })
+    await ready(byHand)
+    await settle(byHand)
+    await cron()
+    assert.deepEqual(await states(byHand), [['payment', 100000, 'failed']])
+    await admin.goto(base + '/')
+    await admin.getByText('Чек: вручную ' + tag, { exact: true }).click()
+    await admin.locator('details[open]').getByRole('button', { name: 'Чек оформлен в кассе вручную' }).click()
+    await until(async () => (await states(byHand))[0][2] === 'manual')
+    await cron(1441)
+    assert.deepEqual(await states(byHand), [['payment', 100000, 'manual']])
+    kassa.receipt = 'succeeded'
 
     // Оплата прошла, когда чеков не было: закрывать нечего.
     assert.equal(await mark(late, 'issue'), 302)
@@ -1448,7 +1464,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing and refund receipts, lost, rejected and stuck receipts, demo DB unchanged')
+  console.log('OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

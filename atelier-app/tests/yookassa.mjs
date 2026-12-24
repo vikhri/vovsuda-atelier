@@ -78,7 +78,7 @@ export async function startKassa() {
       // Чек платежа известен: при частичном возврате чек обязателен, при полном ЮKassa возьмёт его из платежа.
       const paid = kassa.bodies.find(b => b.metadata?.attempt === payment.metadata.attempt).receipt
       const whole = data.amount.value === payment.amount.value
-      if (data.receipt ? !paid || wrongReceipt(data.receipt, data.amount, ['full_prepayment', 'full_payment']) : paid && !whole) {
+      if (data.receipt ? !paid || whole || wrongReceipt(data.receipt, data.amount, ['full_prepayment', 'full_payment']) : paid && !whole) {
         return fail(400, 'invalid_request')
       }
       const refund = { id: randomUUID(), payment_id: data.payment_id, status: kassa.refund, amount: data.amount,

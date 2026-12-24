@@ -22,7 +22,7 @@ return new class extends Migration {
             $table->foreignId('refund_id')->nullable()->constrained();
             $table->unsignedBigInteger('amount');
             $table->text('data')->nullable(); // Закрывающий чек, как он ушёл в ЮKassa.
-            $table->string('state'); // new, pending, succeeded, failed
+            $table->string('state'); // new, pending, succeeded, failed, manual
             $table->string('yookassa_id')->nullable()->unique();
             $table->string('error', 500)->nullable();
             $table->timestamp('send_at')->nullable();

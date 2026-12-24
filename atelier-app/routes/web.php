@@ -73,6 +73,7 @@ Route::prefix('atelier')->group(function () {
         Route::post('orders/{id}/refunds', [BillingController::class, 'refund'])->whereNumber('id');
         Route::post('orders/{id}/refunds/{refund}/retry', [BillingController::class, 'retryRefund'])->whereNumber(['id', 'refund']);
         Route::post('orders/{id}/receipts/{receipt}/retry', [BillingController::class, 'retryReceipt'])->whereNumber(['id', 'receipt']);
+        Route::post('orders/{id}/receipts/{receipt}/manual', [BillingController::class, 'manualReceipt'])->whereNumber(['id', 'receipt']);
         Route::post('orders/{id}/crm/retry', [CrmController::class, 'retry'])->whereNumber('id');
         Route::post('orders/{id}/crm/customer', [CrmController::class, 'customer'])->whereNumber('id');
         Route::post('notices/{id}/retry', [NoticeController::class, 'retry'])->whereNumber('id');

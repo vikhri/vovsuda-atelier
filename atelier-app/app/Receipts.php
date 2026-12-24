@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * Чеки 54-ФЗ через ЮKassa, по умолчанию выключены. Правила — в README, «Чеки».
+ * Чеки 54-ФЗ: ЮKassa передаёт их в онлайн-кассу. По умолчанию выключены. Правила — в README, «Чеки».
  *
  * Чек предоплаты уходит вместе с платежом, чек частичного возврата — вместе с возвратом. Закрывающий чек
  * «полный расчёт» приложение отправляет само после выдачи. Чек есть только у платежей, созданных
@@ -21,8 +21,8 @@ final class Receipts
     private const VAT = [1 => 1, 7 => 9, 8 => 10, 11 => 12];
     /** Минут до закрывающего чека: ошибочную отметку о выдаче успевают отменить. */
     private const DELAY = 10;
-    /** Дольше ЮKassa чек не регистрирует, дальше разбирается её поддержка. */
-    private const DAYS = 3;
+    /** Дольше суток ЮKassa ответа кассы не ждёт. */
+    private const HOURS = 24;
     /** new — закрывающий чек ещё не принят ЮKassa, pending — регистрируется. */
     private const LIVE = ['new', 'pending'];
 
@@ -81,21 +81,17 @@ final class Receipts
     }
 
     /**
-     * Чек к возврату. При возврате платежа целиком его данные не нужны: ЮKassa берёт их из платежа.
-     * Но если закрывающий чек уже ушёл, возвращается полный расчёт, и это нужно указать.
-     * Сначала возвращается доставка: она последняя в чеке, и по отменённому заказу её не было.
+     * Чек к частичному возврату. При возврате платежа целиком ЮKassa берёт данные из платежа, передавать их нельзя.
+     * Если закрывающий чек уже ушёл, возвращается полный расчёт, а не предоплата. Сначала возвращается доставка: она последняя в чеке, и по отменённому заказу её не было.
      */
     public static function refund(object $order, string $payment, int $amount): ?string
     {
         $attempt = self::attempt($payment);
-        if (!$attempt) {
+        if (!$attempt || $amount === $attempt->amount) {
             return null;
         }
         $closing = DB::table('receipts')->where('payment_uuid', $payment)->where('kind', 'closing')
             ->where('state', '!=', 'failed')->value('data');
-        if (!$closing && $amount === $attempt->amount) {
-            return null;
-        }
         $source = json_decode($closing ?? $attempt->receipt, true);
         $skip = (int) DB::table('refunds')->where('payment_uuid', $payment)->where('state', 'succeeded')->sum('amount');
         $items = [];
@@ -165,6 +161,20 @@ final class Receipts
         });
     }
 
+    /** Непрошедший чек оформили прямо в кассе: больше его не отправлять и не проверять. */
+    public static function manual(int $order, int $id): void
+    {
+        DB::transaction(function () use ($order, $id) {
+            Orders::lock($order);
+            $receipt = DB::table('receipts')->where('order_id', $order)->find($id);
+            abort_unless($receipt, 404);
+            if ($receipt->state === 'failed') {
+                Log::info("Чек $receipt->uuid оформлен вручную, ответ ЮKassa: $receipt->error");
+                DB::table('receipts')->where('id', $id)->update(['state' => 'manual', 'error' => null, 'closed_at' => now()]);
+            }
+        });
+    }
+
     /** Отправить закрывающий чек или узнать, зарегистрирован ли чек. Сбой связи оставляет его в работе. */
     public static function process(int $id): string
     {
@@ -195,14 +205,13 @@ final class Receipts
             return $final ? 'failed' : 'error';
         }
         $state = $row->kind === 'closing' ? self::state($answer['status']) : self::registration($answer);
-        $late = $state === 'pending' && $row->created_at < now()->subDays(self::DAYS)->toDateTimeString();
+        $late = $state === 'pending' && max($row->created_at, $row->send_at) < now()->subHours(self::HOURS)->toDateTimeString();
         $state = $late ? 'failed' : $state;
         self::set($row, [
             'state' => $state, 'closed_at' => $state === 'pending' ? null : now(),
             'error' => match (true) {
-                $late => 'Чек не зарегистрирован за три дня. Напишите в поддержку ЮKassa',
-                $state === 'failed' => 'ЮKassa не смогла зарегистрировать чек'
-                    .($row->kind === 'closing' ? '' : '. Напишите в поддержку ЮKassa'),
+                $late => 'Касса не зарегистрировала чек за сутки',
+                $state === 'failed' => 'Касса не смогла зарегистрировать чек',
                 default => null,
             },
         ] + ($row->kind === 'closing' ? ['yookassa_id' => $answer['id']] : []));

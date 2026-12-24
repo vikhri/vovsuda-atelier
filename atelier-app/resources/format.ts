@@ -31,7 +31,7 @@ export type Billing = {
     state: 'done' | 'waiting' | 'failed'; failed: { id: number; amount: number; error: string }[] }[]
   refundable: number | null
   receipts: { id: number; kind: 'payment' | 'refund' | 'closing'; amount: number; created_at: string
-    state: 'new' | 'pending' | 'succeeded' | 'failed'; error: string | null }[]
+    state: 'new' | 'pending' | 'succeeded' | 'failed' | 'manual'; error: string | null }[]
 }
 
 const rub = new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' })
