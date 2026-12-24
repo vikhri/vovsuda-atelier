@@ -128,10 +128,40 @@ display:grid; grid-template-rows:auto minmax(0,1fr); grid-template-columns:minma
 .step-title { font-size:20px; line-height:1.25 }
 .step-meta { color:var(--on-taupe-2); font-size:15px }
 .grid2 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:var(--s6); margin-top:var(--s6) }
+.step form { display:grid; gap:var(--s4); background:#fff; color:var(--ink); padding:var(--s5) }
+.step form.bare { background:none; padding:0 }
+.step form :focus-visible { outline-color:var(--ink) }
+.step > .err,.step .acts .err { background:#fff; padding:var(--s2) var(--s3) }
+.step .link { padding:12px 4px }
+.step .field .input[type=datetime-local] { max-width:280px }
 .blk h3 { font-size:13px; letter-spacing:.14em; text-transform:uppercase; font-weight:500; color:var(--ink-2); margin-bottom:var(--s3) }
 .blk + .blk { margin-top:var(--s6) }
 .blk p { font-size:15px }
 .blk p + p,.blk p + .attach { margin-top:var(--s3) }
+.blk > * + .field,.blk > * + .acts,.blk > * + form,.blk > * + .hint,.blk > * + .err,.blk > * + .trouble,.blk > * + .picks { margin-top:var(--s4) }
+.blk > .acts + .panel { margin-top:var(--s2) }
+.blk h4 { font-size:16px; font-weight:500; margin:0 }
+.blk > h4 { margin:var(--s5) 0 var(--s2) }
+.blk .btn { max-width:100% }
+.links { gap:0 var(--s5); font-size:15px }
+.panel { display:grid; gap:var(--s4); padding:var(--s4); background:var(--field) }
+.bill { display:grid; gap:var(--s4) }
+.trouble { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s4); align-items:center }
+.trouble .err { width:100% }
+.picks { display:grid; gap:var(--s2); justify-items:start }
+.picks .btn { padding-block:10px; text-align:left; overflow-wrap:anywhere }
+.inline { display:flex; gap:var(--s2) }
+.inline .input { min-width:0 }
+.inline .btn { flex:none; padding:0 var(--s4) }
+.bad { color:var(--alert); font-weight:500 }
+.small { font-size:14px }
+.kv .small { padding:0 0 0 var(--s2) }
+.kv .full { grid-column:1/-1; text-align:left }
+.note { padding:12px 14px; background:var(--field) }
+.meetings { list-style:none; margin:0; padding:0; border-top:1px solid var(--line) }
+.meetings li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px var(--s3); padding:12px 0; border-bottom:1px solid var(--line); font-size:15px }
+.meetings .tag { align-self:start }
+.meetings .sub { grid-column:1/-1; color:var(--ink-2); font-size:14px }
 .pre { white-space:pre-line }
 .kv { display:grid; grid-template-columns:auto minmax(0,1fr); font-size:15px; border-top:1px solid var(--line) }
 .kv dt,.kv dd { padding:10px 0; border-bottom:1px solid var(--line) }
@@ -141,6 +171,7 @@ display:grid; grid-template-rows:auto minmax(0,1fr); grid-template-columns:minma
 .hist li { display:grid; grid-template-columns:104px minmax(0,1fr); gap:var(--s3); padding:var(--s3) 0; border-bottom:1px solid var(--line); font-size:15px }
 .hist time { color:var(--ink-2); font-size:14px }
 .hist .link { padding:4px 0 }
+.hist small { display:block; color:var(--ink-2); font-size:13px }
 .reason { display:block; color:var(--ink-2); font-size:14px }
 .reason.bad { color:var(--alert) }
 .attach { display:grid; grid-template-columns:repeat(auto-fill,minmax(112px,1fr)); gap:var(--s3) }
@@ -295,6 +326,7 @@ display:grid; grid-template-rows:auto minmax(0,1fr); grid-template-columns:minma
   .staff .wide .to-site { margin-left:0 }
   .staff .wide .out { order:1 }
   .staff .wide .me { order:3; flex:1; text-align:right; font-size:13px }
+  .staff .wide:not(:has(nav)) .me { flex-basis:100%; text-align:left }
   .staff .wide nav { order:2; margin-left:-12px }
   .adm { height:auto; min-height:100svh }
   .adm .adm-body { display:block }
