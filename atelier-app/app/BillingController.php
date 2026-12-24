@@ -240,7 +240,9 @@ class BillingController
             Log::warning('ЮKassa: '.$e->getMessage());
             Orders::reject('pay', 'Не получилось открыть оплату. Попробуйте ещё раз через пару минут');
         }
-        return $url ? Inertia::location($url) : redirect('/atelier/kabinet');
+        // Со страницы оплаты возвращаемся к этому же заказу.
+        $request->session()->put(ClientController::PAYING, $id);
+        return $url ? Inertia::location($url) : redirect('/atelier/kabinet/orders/'.$id);
     }
 
     /** Клиентка вернулась со страницы оплаты: узнать итог, не дожидаясь уведомления. */
@@ -257,7 +259,7 @@ class BillingController
                 Log::warning('ЮKassa: '.$e->getMessage());
             }
         }
-        return redirect('/atelier/kabinet');
+        return redirect('/atelier/kabinet/orders/'.$id);
     }
 
     /**

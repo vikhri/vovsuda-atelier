@@ -52,6 +52,8 @@ Route::prefix('atelier')->group(function () {
         Route::post('vyhod', [ClientController::class, 'logout']);
         Route::middleware(ClientSession::class)->group(function () {
             Route::get('/', [ClientController::class, 'index']);
+            Route::get('orders/{id}', [ClientController::class, 'show'])->whereNumber('id');
+            Route::get('orders/{id}/photo', [ClientController::class, 'photo'])->whereNumber('id');
             Route::post('orders/{id}/meetings/{meeting}', [ClientController::class, 'meeting'])->whereNumber(['id', 'meeting']);
             Route::middleware('throttle:atelier-pay')->group(function () {
                 Route::post('orders/{id}/pay', [BillingController::class, 'pay'])->whereNumber('id');

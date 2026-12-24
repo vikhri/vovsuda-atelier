@@ -160,6 +160,12 @@ class RequestController
         abort_unless($row, 404);
         abort_unless($request->user()->isAdmin() || ($row->order_id && $request->user()->role === 'master'), 403);
 
+        return self::send($row);
+    }
+
+    /** Файл заявки в ответе: тип известен заранее, страница из него не исполняется и не кешируется. */
+    public static function send(object $row): StreamedResponse
+    {
         return Storage::disk('local')->response($row->path, $row->name, [
             'Content-Type' => $row->mime,
             'X-Content-Type-Options' => 'nosniff',
