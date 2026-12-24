@@ -248,9 +248,7 @@ try {
   await fit.getByLabel('Время следующей примерки').fill('2031-05-01T15:00')
   await fit.getByRole('button', { name: 'Предложить время' }).click()
   await until(async () => (await meeting())?.status === 'proposed')
-  assert.equal(await post(master, fitPath, { starts_at: '2031-05-03T10:00' }), 403)
-  assert.equal(await status(master, 'confirm'), 403)
-  assert.equal(await post(admin, fitPath, { starts_at: '2031-05-03T10:00' }), 422)
+  for (const page of [master, admin]) assert.equal(await post(page, fitPath, { starts_at: '2031-05-03T10:00' }), 422)
   assert.equal(await post(admin, fitPath, { starts_at: '2031-05-01T15:00' }), 302)
   await fit.getByRole('button', { name: 'Просит перенос' }).click()
   await fit.getByLabel('Пожелание клиента').fill('Лучше в субботу утром')
@@ -259,6 +257,8 @@ try {
   let all = await queue(admin)
   assert.equal(all.find(o => o.id === plain.id).attention, 'reschedule')
   assert(all.findIndex(o => o.id === plain.id) < all.findIndex(o => !o.attention))
+  // Мастер назначает и переносит примерки наравне с администратором (#13).
+  fit = await open(master, pattern)
   await fit.getByRole('button', { name: 'Перенести' }).click()
   await fit.getByLabel('Новое время').fill('2031-05-03T11:00')
   await fit.getByRole('button', { name: 'Предложить новое время' }).click()
@@ -270,7 +270,7 @@ try {
   assert.deepEqual(fitting.history.map(h => [h.from, h.to, h.starts_at, h.note, h.author]), [
     [null, 'proposed', '2031-05-01 15:00', null, 'admin@atelier.test'],
     ['proposed', 'reschedule', '2031-05-01 15:00', 'Лучше в субботу утром', 'admin@atelier.test'],
-    ['reschedule', 'proposed', '2031-05-03 11:00', null, 'admin@atelier.test'],
+    ['reschedule', 'proposed', '2031-05-03 11:00', null, 'master@atelier.test'],
   ])
   await fit.getByRole('button', { name: 'Подтверждено клиентом' }).click()
   await until(async () => (await meeting()).status === 'confirmed')
@@ -292,8 +292,11 @@ try {
   assert.equal(await post(master, fitPath + '/' + fitting.id + '/outcome',
     { decision: 'again', outcome: 'Талия −1 см, рукав −1,5 см' }), 302)
 
-  assert.equal(await post(admin, fitPath, { starts_at: '2031-05-08T12:00' }), 302)
-  assert.equal(await status(admin, 'confirm'), 302)
+  fit = await open(master, pattern)
+  await fit.getByLabel('Время следующей примерки').fill('2031-05-08T12:00')
+  await fit.getByRole('button', { name: 'Предложить время' }).click()
+  await until(async () => (await meeting()).starts_at === '2031-05-08 12:00')
+  assert.equal(await status(master, 'confirm'), 302)
   assert.equal(await status(master, 'noshow'), 302)
   assert.equal(await post(admin, fitPath, { starts_at: '2031-05-09T12:00' }), 302)
   assert.equal(await status(admin, 'confirm'), 302)
@@ -368,7 +371,7 @@ try {
   assert.equal((await byId(admin, initial.id)).handover.state, null)
   assert.equal(await post(admin, repairPath, { mark: 'send' }), 422)
   assert.equal(await post(admin, '/orders/' + initial.id + '/stage', { from: 'fixes', to: 'ready' }), 302)
-  assert.equal(await post(master, repairPath, { mark: 'send' }), 403)
+  assert.equal(await post(master, repairPath, { mark: 'send' }), 422)
   assert.equal(await post(master, repairPath, { mark: 'issue' }), 422)
   fit = await open(admin, garment)
   await fit.getByText('Ждём оплату. Изделие отдаём').waitFor()
@@ -381,11 +384,10 @@ try {
   await fit.getByRole('button', { name: 'Отозвать счёт' }).click()
   await until(async () => (await billing(initial.id)).invoice === null)
   await settle(initial.id, '500')
-  fit = await open(admin, garment)
+  fit = await open(master, garment)
   await fit.getByRole('button', { name: 'Передано в доставку' }).click()
   await until(async () => (await byId(admin, initial.id)).handover.state === 'sent')
   assert.equal(await post(admin, repairPath + '/method', { method: 'pickup' }), 422)
-  assert.equal(await post(master, repairPath, { mark: 'deliver' }), 403)
   await fit.getByRole('button', { name: 'Доставлено' }).click()
   await until(async () => (await byId(admin, initial.id)).handover.state === 'delivered')
   repair = await byId(admin, initial.id)
@@ -394,6 +396,7 @@ try {
     ['handover_method', 'delivery', false], ['shipment', shipment, false],
     ['handover_state', 'sent', false], ['handover_state', 'delivered', false],
   ])
+  assert.deepEqual(repair.handover.history.slice(-2).map(h => h.author), ['master@atelier.test', 'master@atelier.test'])
   assert.deepEqual([repair.billing.balance, repair.billing.delivery, repair.billing.payments.map(p => [p.amount, p.manual]), repair.stage],
     [0, 50000, [[1350051, false]], 'ready'])
   assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

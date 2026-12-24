@@ -27,12 +27,12 @@ final class Handover
         'received' => 'Вещь в ателье',
     ];
 
-    /** Отметка => [поле заказа, способ выдачи или null, из, в, может ли мастер, нужна готовность]. */
+    /** Отметка => [поле заказа, способ выдачи или null, из, в, нужна готовность]. Ставят и администратор, и мастер (#13). */
     public const MARKS = [
-        'issue' => ['handover_state', 'pickup', null, 'issued', true, true],
-        'send' => ['handover_state', 'delivery', null, 'sent', false, true],
-        'deliver' => ['handover_state', 'delivery', 'sent', 'delivered', false, false],
-        'receive' => ['inbound_state', null, 'waiting', 'received', true, false],
+        'issue' => ['handover_state', 'pickup', null, 'issued', true],
+        'send' => ['handover_state', 'delivery', null, 'sent', true],
+        'deliver' => ['handover_state', 'delivery', 'sent', 'delivered', false],
+        'receive' => ['inbound_state', null, 'waiting', 'received', false],
     ];
 
     /**
@@ -41,11 +41,10 @@ final class Handover
      * @param bool $ready стадия «Готово к выдаче», нет открытой встречи и незаписанного итога
      * @return list<string>
      */
-    public static function marks(object $order, bool $admin, bool $ready): array
+    public static function marks(object $order, bool $ready): array
     {
-        return array_keys(array_filter(self::MARKS, fn ($rule) => ($admin || $rule[4])
-            && ($rule[1] === null || $rule[1] === $order->handover_method)
-            && $order->{$rule[0]} === $rule[2] && (!$rule[5] || $ready)));
+        return array_keys(array_filter(self::MARKS, fn ($rule) => ($rule[1] === null || $rule[1] === $order->handover_method)
+            && $order->{$rule[0]} === $rule[2] && (!$rule[4] || $ready)));
     }
 
     /** Изделие у клиентки или у доставки: стадия и встречи закрыты. */

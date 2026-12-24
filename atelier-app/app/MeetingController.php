@@ -36,7 +36,7 @@ class MeetingController
     /** Предложить время новой примерки. */
     public function store(Request $request, int $id)
     {
-        abort_unless($request->user()->isAdmin(), 403);
+        abort_unless($request->user()->canMoveStages(), 403);
         $at = self::when($request->validate(['starts_at' => self::WHEN])['starts_at']);
 
         DB::transaction(function () use ($request, $id, $at) {
@@ -63,18 +63,16 @@ class MeetingController
 
     public function status(Request $request, int $id, int $meeting)
     {
+        abort_unless($request->user()->canMoveStages(), 403);
         $data = $request->validate([
             'action' => ['required', 'string', Rule::in(array_keys(Fittings::ACTIONS))],
             'from' => ['required', 'string', Rule::in(array_keys(Fittings::STATUSES))],
             'starts_at' => ['exclude_unless:action,move', ...self::WHEN],
             'note' => ['exclude_unless:action,request', 'required', 'string', 'max:500'],
         ]);
-        $master = Fittings::ACTIONS[$data['action']][2];
-        $user = $request->user();
-        abort_unless($user->isAdmin() || ($master && $user->role === 'master'), 403);
         $at = isset($data['starts_at']) ? self::when($data['starts_at']) : null;
 
-        self::change($id, $meeting, $data['action'], $data['from'], $at, $data['note'] ?? null, $user->id);
+        self::change($id, $meeting, $data['action'], $data['from'], $at, $data['note'] ?? null, $request->user()->id);
         return redirect('/atelier');
     }
 
