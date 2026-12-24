@@ -43,9 +43,9 @@ class HandoverController
             // Отменённый заказ в CRM остаётся отменённым, даже когда вещь отдали.
             if ($field === 'handover_state' && $order->cancelled_at === null) {
                 CrmSync::status($id, 'handover:'.$change, $to);
-                if ($from === null) {
-                    Receipts::close($id);
-                }
+            }
+            if ($field === 'handover_state' && $from === null && !Refunds::decided($id)) {
+                Receipts::close($id);
             }
             Notices::status($id);
         });
@@ -77,9 +77,9 @@ class HandoverController
             if ($data['field'] === 'handover_state' && $order->cancelled_at === null) {
                 // Отметок не осталось — в CRM возвращается стадия.
                 CrmSync::status($id, 'handover:'.$revert, $top->from_value ?? $order->stage);
-                if ($top->from_value === null) {
-                    Receipts::reopen($id);
-                }
+            }
+            if ($data['field'] === 'handover_state' && $top->from_value === null && !Refunds::decided($id)) {
+                Receipts::reopen($id);
             }
             Notices::status($id);
         });

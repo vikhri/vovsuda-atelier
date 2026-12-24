@@ -37,6 +37,12 @@ final class Refunds
             ->where('order_id', $order)->whereIn('state', self::LIVE)->exists();
     }
 
+    /** Решение о возврате уже есть: закрывающий чек зависит от него, а не от выдачи. */
+    public static function decided(int $order): bool
+    {
+        return DB::table('refund_requests')->where('order_id', $order)->exists();
+    }
+
     public static function any(int $order): bool
     {
         return DB::table('refunds')->join('refund_requests', 'refund_requests.id', '=', 'request_id')
@@ -79,6 +85,7 @@ final class Refunds
             }
             $left -= $amount;
         }
+        Receipts::reopen($order->id);
         // Несостоявшиеся части прошлого решения заменяет новое.
         DB::table('refunds')->where('state', 'failed')
             ->whereIn('request_id', DB::table('refund_requests')->where('order_id', $order->id)->pluck('id'))
@@ -173,6 +180,9 @@ final class Refunds
             if ($state === 'succeeded') {
                 CrmSync::refund($order, $uuid);
                 Receipts::refunded($order, $refund, $answer);
+                if (self::total($order) !== null) {
+                    Receipts::close($order, 0); // Вернули всё, что решили: остальное удержано.
+                }
                 Notices::refund($order);
             }
             return $state;

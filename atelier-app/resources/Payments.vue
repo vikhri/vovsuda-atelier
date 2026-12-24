@@ -108,7 +108,9 @@ const errors = computed(() => Object.values({ ...bill.errors, ...(act.errors as 
       <h3>Вернуть деньги</h3>
       <p class="history">Можно вернуть {{ money(billing.refundable) }}. До начала работы, если ткань не куплена, и по вине ателье
         возвращаем всё. Во время первого этапа удерживаем материалы и сделанную работу. Завершённый первый этап не возвращаем.
-        <template v-if="manual">Внесённые вручную {{ money(manual) }} через ЮKassa вернуть нельзя.</template></p>
+        <template v-if="manual">Внесённые вручную {{ money(manual) }} через ЮKassa вернуть нельзя.</template>
+        <template v-if="billing.receipts.length && !billing.refunds.length">Верните деньги до отметки о выдаче: после неё на всю
+          оставшуюся сумму уйдёт чек «полный расчёт».</template></p>
       <label>Удержать, ₽ · если вернуть всё, поставьте 0
         <input v-model="refund.withheld" inputmode="decimal" required></label>
       <label>Расчёт удержания · его увидит клиент

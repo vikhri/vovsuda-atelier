@@ -91,24 +91,36 @@ final class Receipts
             return null;
         }
         $closing = DB::table('receipts')->where('payment_uuid', $payment)->where('kind', 'closing')
-            ->where('state', '!=', 'failed')->value('data');
-        $source = json_decode($closing ?? $attempt->receipt, true);
-        $skip = (int) DB::table('refunds')->where('payment_uuid', $payment)->where('state', 'succeeded')->sum('amount');
-        $items = [];
-        foreach (array_reverse($source['items']) as $item) {
-            $left = self::kopecks($item);
-            $skipped = min($skip, $left);
-            $part = min($amount, $left - $skipped);
-            $skip -= $skipped;
-            $amount -= $part;
-            if ($part > 0) {
-                array_unshift($items, ['amount' => self::amount($part)] + $item);
-            }
-        }
+            ->where('state', '!=', 'failed')->whereNotNull('data')->first(['data', 'amount']);
+        $source = json_decode($closing->data ?? $attempt->receipt, true);
+        // Закрывающий чек уже не включает то, что вернули до него.
+        $skip = self::returned($payment) - ($attempt->amount - ($closing->amount ?? $attempt->amount));
         return self::json([
             'customer' => ['email' => $order->email ?? $source['customer']['email']],
-            'tax_system_code' => $source['tax_system_code'], 'items' => $items,
+            'tax_system_code' => $source['tax_system_code'], 'items' => self::slice($source['items'], $skip, $amount),
         ]);
+    }
+
+    private static function returned(string $payment): int
+    {
+        return (int) DB::table('refunds')->where('payment_uuid', $payment)->where('state', 'succeeded')->sum('amount');
+    }
+
+    /** Строки чека на сумму $take, считая с последней строки и пропустив $skip. */
+    private static function slice(array $items, int $skip, int $take): array
+    {
+        $result = [];
+        foreach (array_reverse($items) as $item) {
+            $left = self::kopecks($item);
+            $skipped = min($skip, $left);
+            $part = min($take, $left - $skipped);
+            $skip -= $skipped;
+            $take -= $part;
+            if ($part > 0) {
+                array_unshift($result, ['amount' => self::amount($part)] + $item);
+            }
+        }
+        return $result;
     }
 
     /** Возврат прошёл: следить за его чеком. */
@@ -120,21 +132,24 @@ final class Receipts
     }
 
     /**
-     * Изделие отдали: закрывающий чек на каждый платёж, один раз. Вызывается в транзакции с заблокированным заказом.
-     * По отменённому заказу чек на удержанную сумму пока не отправляется, см. README.
+     * Расчёт закончен: закрывающий чек на невозвращённую часть каждого платежа, один раз. Вызывается в транзакции
+     * с заблокированным заказом: при выдаче, а по отменённому заказу — когда прошёл возврат.
      */
-    public static function close(int $order): void
+    public static function close(int $order, int $delay = self::DELAY): void
     {
         $payments = DB::table('payments')->join('payment_attempts', 'payment_attempts.uuid', '=', 'payments.uuid')
             ->where('order_id', $order)->whereNotNull('receipt')->orderBy('payments.invoice_id')
             ->whereNotIn('payments.uuid', DB::table('receipts')->where('kind', 'closing')->select('payment_uuid'))
             ->get(['payments.uuid', 'payments.amount']);
         foreach ($payments as $payment) {
-            self::add($order, 'closing', $payment->uuid, $payment->amount, 'new', ['send_at' => now()->addMinutes(self::DELAY)]);
+            $left = $payment->amount - self::returned($payment->uuid);
+            if ($left > 0) {
+                self::add($order, 'closing', $payment->uuid, $left, 'new', ['send_at' => now()->addMinutes($delay)]);
+            }
         }
     }
 
-    /** Отметку о выдаче отменили: чеки, которые ещё не отправлялись или не прошли, не нужны. Отправленные остаются. */
+    /** Отметку о выдаче отменили или решили вернуть ещё: неотправленные и непрошедшие чеки не нужны. Отправленные остаются. */
     public static function reopen(int $order): void
     {
         DB::table('receipts')->where('order_id', $order)->where('kind', 'closing')
@@ -267,16 +282,17 @@ final class Receipts
         });
     }
 
-    /** Чек «полный расчёт» с зачётом предоплаты: те же строки, НДС по ставке на день выдачи. */
+    /** Чек «полный расчёт» с зачётом предоплаты: те же строки без возвращённого, НДС по ставке на день расчёта. */
     private static function closing(object $order, object $row): string
     {
-        $prepaid = json_decode(self::attempt($row->payment_uuid)->receipt, true);
+        $attempt = self::attempt($row->payment_uuid);
+        $prepaid = json_decode($attempt->receipt, true);
         return self::json([
             'type' => 'payment', 'payment_id' => $row->payment, 'send' => true,
             'customer' => ['email' => $order->email ?? $prepaid['customer']['email']],
             'tax_system_code' => config('atelier.receipts.tax'),
             'items' => array_map(fn ($item) => ['vat_code' => config('atelier.receipts.vat'), 'payment_mode' => 'full_payment'] + $item,
-                $prepaid['items']),
+                self::slice($prepaid['items'], $attempt->amount - $row->amount, $row->amount)),
             'settlements' => [['type' => 'prepayment', 'amount' => self::amount($row->amount)]],
         ]);
     }
