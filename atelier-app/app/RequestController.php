@@ -128,8 +128,17 @@ class RequestController
 
     public function thanks(Request $request)
     {
+        $id = $request->session()->get('request_number');
+        $row = $id ? DB::table('order_requests')->find($id) : null;
         return Inertia::render('Applied', [
-            'number' => $request->session()->get('request_number'),
+            'number' => $id,
+            // Ярлык заявки: только то, что человек сейчас отправил сам.
+            'request' => $row ? [
+                'service' => Workflow::SERVICES[$row->service], 'repair' => $row->service === 'repair',
+                'garment' => $row->garment, 'customer' => $row->customer,
+                'date' => $row->desired_date ? substr($row->desired_date, 0, 10) : null, 'link' => (bool) $row->reference_url,
+                'files' => DB::table('order_request_files')->where('request_id', $id)->count(),
+            ] : null,
             'stand' => app()->environment('staging'),
         ]);
     }

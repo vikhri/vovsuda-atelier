@@ -1,8 +1,8 @@
 name: atelier-app
 
 on:
+  # И для PR поверх другой ветки: экраны #36–#42 идут цепочкой.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 
