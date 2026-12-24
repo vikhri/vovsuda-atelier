@@ -12,9 +12,10 @@ class NoticeController
     public function retry(Request $request, int $id)
     {
         abort_unless($request->user()->isAdmin(), 403);
-        abort_unless(DB::table('notices')->where('id', $id)->exists(), 404);
+        $notice = DB::table('notices')->find($id, ['order_id', 'request_id']);
+        abort_unless($notice, 404);
         DB::table('notices')->where('id', $id)->whereNotNull('error')->whereIn('state', ['pending', 'failed'])
             ->update(['state' => 'pending', 'next_at' => now(), 'attempts' => 0]);
-        return redirect('/atelier/orders');
+        return redirect($notice->order_id ? '/atelier/orders/'.$notice->order_id : '/atelier/requests/'.$notice->request_id);
     }
 }

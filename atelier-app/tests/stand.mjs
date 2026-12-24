@@ -51,7 +51,7 @@ try {
   const admin = await login('admin')
   const mark = randomUUID().slice(0, 8)
   const garment = 'Стендовое пальто ' + mark
-  await admin.getByText('+ Новый заказ').click()
+  await admin.getByRole('link', { name: 'Новый заказ' }).click()
   for (const [field, value] of Object.entries({
     'Имя и фамилия': 'Тест Стендова', 'Телефон': '+70000000000', 'Изделие': garment,
     'Дата выдачи': '2031-05-14', 'Стоимость': '13000', 'Первый этап': '2000',
@@ -59,8 +59,7 @@ try {
   })) await admin.getByLabel(field).fill(value)
   await admin.getByLabel('Вид услуги').selectOption('pattern')
   await admin.getByText('Создать заказ').click()
-  await admin.getByText(garment).click()
-  const card = admin.locator('details[open]')
+  const card = admin.locator('.acard')
   await card.getByRole('button', { name: /Выставить счёт: этап 1/ }).click()
   await card.getByText('Ждём оплату в кабинете клиента').waitFor()
   const order = (await queue(admin)).find(o => o.garment === garment)
@@ -103,7 +102,8 @@ try {
   assert.deepEqual(await file.body(), png)
 
   const master = await login('master')
-  await master.getByText(garment, { exact: true }).click()
+  await master.goto(base + '/orders/' + order.id)
+  await master.locator('.acard').getByText(garment).waitFor()
   const html = await (await master.request.get(base + '/orders')).text()
   assert(html.includes(mark) && !/price|deposit|payments|balance/.test(html))
   assert.equal((await master.request.post(base + '/orders/' + order.id + '/invoices', {

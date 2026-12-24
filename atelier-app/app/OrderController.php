@@ -21,6 +21,39 @@ class OrderController
 
     public function index(Request $request): Response
     {
+        return $this->desk($request);
+    }
+
+    public function show(Request $request, int $id): Response
+    {
+        abort_unless(DB::table('orders')->where('id', $id)->exists(), 404);
+        return $this->desk($request, ['kind' => 'order', 'id' => $id]);
+    }
+
+    /** Новый заказ: пустой или по заявке. Обработанная заявка открывается сама. */
+    public function create(Request $request)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $source = (int) $request->query('request');
+        if ($source && DB::table('order_requests')->where('id', $source)->value('status') !== 'new') {
+            return redirect('/atelier/requests/'.$source);
+        }
+        return $this->desk($request, ['kind' => 'new', 'id' => $source ?: null]);
+    }
+
+    /** Заявка. Принятая ведёт в свой заказ. */
+    public function request(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $row = DB::table('order_requests')->find($id, ['id', 'order_id']);
+        abort_unless($row, 404);
+        return $row->order_id ? redirect('/atelier/orders/'.$row->order_id)
+            : $this->desk($request, ['kind' => 'request', 'id' => $id]);
+    }
+
+    /** Рабочее место: очередь и открытая рядом карточка. */
+    private function desk(Request $request, ?array $card = null): Response
+    {
         $admin = $request->user()->isAdmin();
         abort_unless($admin || $request->user()->role === 'master', 403);
 
@@ -161,9 +194,10 @@ class OrderController
 
         return Inertia::render('Queue', [
             'orders' => $orders,
+            'card' => $card,
             'admin' => $admin,
             // Заявки видит только администратор: мастеру этот ключ не передаётся.
-            ...($admin ? ['requests' => self::requests(), 'heard' => RequestController::HEARD] : []),
+            ...($admin ? ['requests' => self::requests(($card['kind'] ?? '') === 'request' ? $card['id'] : null), 'heard' => RequestController::HEARD] : []),
             'services' => Workflow::SERVICES,
             'stages' => Workflow::STAGES,
             'meetingStatuses' => Fittings::STATUSES,
@@ -183,11 +217,14 @@ class OrderController
         ])->values()->all();
     }
 
-    /** Новые заявки по времени поступления, затем 20 последних закрытых. */
-    private static function requests(): array
+    /** Новые заявки по времени поступления, затем 20 последних закрытых и открытая сейчас. */
+    private static function requests(?int $opened): array
     {
         $rows = DB::table('order_requests')->where('status', 'new')->orderBy('id')->get()
             ->concat(DB::table('order_requests')->where('status', 'closed')->orderByDesc('handled_at')->limit(20)->get());
+        if ($opened && !$rows->contains('id', $opened)) {
+            $rows->push(DB::table('order_requests')->find($opened));
+        }
         $files = DB::table('order_request_files')->whereIn('request_id', $rows->pluck('id'))
             ->orderBy('id')->get(['id', 'request_id', 'name', 'mime'])->groupBy('request_id');
         $notices = Notices::journal('request_id');
@@ -233,7 +270,7 @@ class OrderController
         }
         Billing::checkStages($data['service'], $data['price'], $data['deposit']);
 
-        DB::transaction(function () use ($request, $data, $requestId) {
+        $orderId = DB::transaction(function () use ($request, $data, $requestId) {
             // Заказ из заявки: заявка должна быть новой, иначе её уже приняли или закрыли.
             if ($requestId) {
                 $source = DB::table('order_requests')->lockForUpdate()->find($requestId);
@@ -263,8 +300,9 @@ class OrderController
                     'handled_by' => $request->user()->id, 'handled_at' => now(),
                 ]);
             }
+            return $id;
         });
-        return redirect('/atelier/orders');
+        return redirect('/atelier/orders/'.$orderId);
     }
 
     /** Почта для кабинета клиентки. Смена сразу меняет, кто видит заказ, и пишется в историю. */
@@ -285,7 +323,7 @@ class OrderController
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
         });
-        return redirect('/atelier/orders');
+        return redirect('/atelier/orders/'.$id);
     }
 
     public function stage(Request $request, int $id)
@@ -313,7 +351,7 @@ class OrderController
             }
             Orders::moveStage($order, $data['to'], $request->user()->id);
         });
-        return redirect('/atelier/orders');
+        return redirect('/atelier/orders/'.$id);
     }
 
     /** Возврат последнего действующего перехода. В истории остаются обе записи. */
@@ -337,6 +375,6 @@ class OrderController
             }
             Orders::moveStage($order, $top->from_stage, $request->user()->id, $top->id);
         });
-        return redirect('/atelier/orders');
+        return redirect('/atelier/orders/'.$id);
     }
 }

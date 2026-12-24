@@ -96,6 +96,48 @@ export type Notice = {
 
 export type Attachment = { name: string; image: boolean; url: string }
 
+/** Заказ на рабочем месте. Расчёты, почта, уведомления и CRM приходят только администратору. */
+export type Order = {
+  id: number
+  customer: string
+  phone: string
+  due: string
+  garment: string
+  service: string
+  stage: string
+  notes: string | null
+  moves: string[]
+  undo: { id: number; to: string } | null
+  frozen: boolean
+  history: { from_stage: string | null; to_stage: string; revert: boolean; author: string; created_at: string }[]
+  meetings: Meeting[]
+  can_meet: boolean
+  attention: 'reschedule' | 'outcome' | null
+  handover: Receipt
+  reference: string | null
+  attachments: Attachment[]
+  cancelled: boolean
+  billing?: Billing
+  crm?: CrmState
+  email?: string | null
+  no_telegram?: boolean
+  notices?: Notice[]
+  email_history?: { from: string | null; to: string | null; author: string; created_at: string }[]
+}
+
+/** Названия услуг, стадий и состояний с сервера. */
+export type Titles = {
+  services: Record<string, string>
+  stages: Record<string, string>
+  meetingStatuses: Record<string, string>
+  decisions: Record<string, string>
+  methods: Record<string, string>
+  handoverStates: Record<string, string>
+  inboundStates: Record<string, string>
+}
+
+export const tel = (phone: string) => 'tel:' + phone.replace(/[^+0-9]/g, '')
+
 export type OrderRequest = {
   id: number
   status: 'new' | 'closed'
