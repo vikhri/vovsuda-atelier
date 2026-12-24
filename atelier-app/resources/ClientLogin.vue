@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useForm } from '@inertiajs/vue3'
+import ClientShell from './ClientShell.vue'
+import FieldError from './FieldError.vue'
+import { PHONE, TEL } from './site/links'
 
 const props = defineProps<{ pending: string | null; wait: number; minutes: number; stand: boolean }>()
 const ask = useForm({ email: props.pending ?? '' })
@@ -20,9 +23,18 @@ watch(() => [props.pending, props.wait], () => {
   if (props.pending) step.value = 'code'
   tick()
 })
+const field = ref<HTMLInputElement>()
+watch(step, async () => {
+  await nextTick()
+  field.value?.focus()
+})
 
 function request() {
-  ask.post('/atelier/kabinet/kod', { onSuccess: () => check.reset() })
+  ask.post('/atelier/kabinet/kod', { onSuccess() {
+    check.reset()
+    // Почта та же, что в прошлый раз: сервер ответил тем же, но шаг всё равно меняется.
+    if (props.pending) step.value = 'code'
+  } })
 }
 function resend() {
   ask.email = props.pending ?? ask.email
@@ -31,34 +43,45 @@ function resend() {
 </script>
 
 <template>
-  <div class="old">
-    <main class="login">
-      <div class="brand">VOVSUDA</div>
-      <small>Ателье</small>
+  <ClientShell :stand="stand" current="orders">
+    <main class="auth">
       <h1>Мои заказы</h1>
-      <form v-if="step === 'email'" @submit.prevent="request">
-        <p>Укажите почту, которую вы оставили в заявке или в ателье. Мы пришлём код для входа.</p>
-        <label>Почта<input v-model="ask.email" type="email" autocomplete="email" required></label>
-        <p v-if="ask.errors.email" role="alert">{{ ask.errors.email.startsWith('Слишком') ? ask.errors.email : 'Проверьте почту' }}</p>
-        <button :disabled="ask.processing">Получить код</button>
-      </form>
-      <form v-else @submit.prevent="check.post('/atelier/kabinet/vhod')">
-        <p>Если по почте <b>{{ pending }}</b> оформлен заказ, мы отправили на неё код. Письмо приходит за пару минут,
-          проверьте и папку «Спам». Код действует {{ minutes }} минут.</p>
-        <label>Код из письма
-          <input v-model="check.code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9 ]*" required>
-        </label>
-        <p v-if="check.errors.code" role="alert">{{ check.errors.code }}</p>
-        <button :disabled="check.processing">Войти</button>
-        <div class="row">
-          <button type="button" class="link" :disabled="left > 0 || ask.processing" @click="resend">
-            {{ left > 0 ? `Отправить код ещё раз через ${left} с` : 'Отправить код ещё раз' }}</button>
-          <button type="button" class="link" @click="step = 'email'">Другая почта</button>
-        </div>
-        <p v-if="ask.errors.email" role="alert">{{ ask.errors.email }}</p>
-      </form>
-      <p class="history">Заявку можно оставить <a href="/atelier/zayavka">на странице ателье</a>.</p>
-      <p class="history">{{ stand ? 'Закрытый стенд' : 'Локальная версия' }} · Только тестовые данные</p>
+      <template v-if="step === 'email'">
+        <p class="sub">Укажите почту, которую вы оставили в заявке или в ателье. Мы пришлём код для входа.</p>
+        <form @submit.prevent="request">
+          <div class="field">
+            <label for="email">Почта</label>
+            <input id="email" ref="field" v-model="ask.email" class="input" type="email" autocomplete="email" required
+              :aria-invalid="!!ask.errors.email" aria-describedby="e-email">
+            <FieldError v-if="ask.errors.email" id="e-email">
+              {{ ask.errors.email.startsWith('Слишком') ? ask.errors.email : 'Проверьте почту' }}</FieldError>
+          </div>
+          <div><button class="btn" :class="{ loading: ask.processing }" :disabled="ask.processing">Получить код</button></div>
+        </form>
+      </template>
+      <template v-else>
+        <p class="sub">Если по почте <b>{{ pending }}</b> оформлен заказ, мы отправили на неё код. Письмо приходит за пару
+          минут, проверьте и папку «Спам». Код действует {{ minutes }} минут.</p>
+        <form @submit.prevent="check.post('/atelier/kabinet/vhod')">
+          <div class="field">
+            <label for="code">Код из письма</label>
+            <input id="code" ref="field" v-model="check.code" class="input code" inputmode="numeric" autocomplete="one-time-code"
+              maxlength="6" pattern="[0-9 ]*" required :aria-invalid="!!check.errors.code" aria-describedby="e-code">
+            <FieldError v-if="check.errors.code" id="e-code">{{ check.errors.code }}</FieldError>
+          </div>
+          <div class="acts">
+            <button class="btn" :class="{ loading: check.processing }" :disabled="check.processing">Войти</button>
+            <button type="button" class="link" @click="step = 'email'">Другая почта</button>
+          </div>
+          <div>
+            <button type="button" class="link" :disabled="left > 0 || ask.processing" @click="resend">
+              {{ left > 0 ? `Отправить код ещё раз через ${left} с` : 'Отправить код ещё раз' }}</button>
+            <FieldError v-if="ask.errors.email">{{ ask.errors.email }}</FieldError>
+          </div>
+        </form>
+      </template>
+      <p class="after">Заказа ещё нет? <a href="/atelier/zayavka">Оставьте заявку</a>. Сменили почту — позвоните в ателье:
+        <a :href="TEL">{{ PHONE }}</a>.</p>
     </main>
-  </div>
+  </ClientShell>
 </template>
