@@ -3084,7 +3084,10 @@ try {
     const day = new Date(Math.floor(Date.now() / 864e5 + 400 + Math.random() * 3000) * 864e5 + 5 * 36e5)
     await notify(new Date(day - 3 * 864e5))
     const letters = () => mails('admin@atelier.test').filter(entry => qp(entry).includes('Поступила новая заявка №'))
-    assert(qp(letters().at(-1)).includes('/atelier/requests/' + lead.id) && !/Секретова|zvonok|900/.test(qp(letters().at(-1))))
+    // Без Message-ID: в его случайных цифрах изредка встречается и «900».
+    const letter = qp(letters().at(-1).replace(/^Message-ID:.*$/m, ''))
+    assert(letter.includes('/atelier/requests/' + lead.id), letter)
+    assert(!/Секретова|zvonok|900/.test(letter), letter)
     const known = letters().length
     assert.equal(await apply('Разобрана ' + tag), 302)
     const taken = (await bell(admin)).events[0].url.split('/').at(-1)
