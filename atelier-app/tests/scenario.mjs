@@ -1659,14 +1659,17 @@ try {
     await sheet.getByText('Причина: Клиент передумал').waitFor()
     assert.equal((await mine()).status, 'cancelled')
 
-    // Перенос: колонки остаются на месте и того же цвета, под карточкой только рамка.
+    // Перенос: колонки, заголовки и карточки остаются на месте и того же цвета, под карточкой только рамка. Прежнее место бледное, карточка у курсора — нет.
     await desk.goto(base + '/orders')
     await desk.getByLabel('Поиск').fill(name)
     const look = () => desk.locator('.col').evaluateAll(list => list.map(node => {
       const box = node.getBoundingClientRect(), style = getComputedStyle(node), inner = getComputedStyle(node.querySelector('.cards'))
-      return [box.x, box.y, box.width, box.height, style.opacity, style.backgroundColor, inner.backgroundColor, inner.outlineStyle, inner.padding].join()
+      const parts = [...node.querySelectorAll('h2, .bcard')].map(part => { const at = part.getBoundingClientRect(); return [at.x, at.y, at.width, at.height] })
+      return [box.x, box.y, box.width, box.height, style.opacity, style.backgroundColor, inner.backgroundColor, inner.outlineStyle, inner.padding, ...parts].join()
     }))
+    const solid = node => { const box = node.getBoundingClientRect(); return [getComputedStyle(node).opacity, box.width, box.height] }
     const calm = await look()
+    const [, ...size] = await spot('Завершённые', id).evaluate(solid)
     await spot('Завершённые', id).locator('.bc-title').hover()
     await desk.mouse.down()
     for (const title of ['Готово к выдаче', 'В работе']) {
@@ -1674,10 +1677,11 @@ try {
       await desk.mouse.move(box.x + 40, box.y + 200, { steps: 6 })
       await desk.waitForFunction(title => document.querySelector('.col.target')?.getAttribute('aria-label') === title, title)
       assert.deepEqual([await look(), await desk.locator('.col.target').count(), await region(title).evaluate(node => getComputedStyle(node).outlineWidth)], [calm, 1, '1px'])
+      assert.deepEqual([await desk.locator('.carried .bcard').evaluate(solid), await spot('Завершённые', id).evaluate(solid)], [['1', ...size], ['0.4', ...size]])
     }
     await desk.keyboard.press('Escape')
     await desk.mouse.up()
-    assert.equal(await desk.locator('.col.target').count(), 0)
+    assert.equal(await desk.locator('.col.target, .carried').count(), 0)
     await desk.getByLabel('Поиск').fill('')
     assert.equal(await desk.getByText('Пусто', { exact: true }).count(), 0)
 

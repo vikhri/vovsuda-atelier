@@ -77,17 +77,27 @@ function escape(event: KeyboardEvent) {
   if (event.key === 'Escape' && props.card && wide.value && !document.querySelector('dialog[open]') && !picking()) shut()
 }
 const offs = [router.on('success', () => { dirty = false })]
-onMounted(() => addEventListener('keydown', escape))
-onBeforeUnmount(() => { removeEventListener('keydown', escape); offs.forEach(off => off()); clearTimeout(timer) })
+onMounted(() => { addEventListener('keydown', escape); addEventListener('dragover', carry) })
+onBeforeUnmount(() => { removeEventListener('keydown', escape); removeEventListener('dragover', carry); offs.forEach(off => off()); clearTimeout(timer) })
 
 // На доске стадию меняют перетаскиванием, в карточке и на телефоне — списком. Правила те же. Над колонкой видна только рамка.
+// Браузер рисует карточку у курсора полупрозрачной, поэтому его снимок пустой, а карточку ведём сами.
+const blank = new Image()
+blank.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+const carried = ref({ x: 0, y: 0, width: 0 })
+let held = { x: 0, y: 0 }
+const carry = (event: DragEvent) => { carried.value = { ...carried.value, x: event.clientX - held.x, y: event.clientY - held.y } }
 const dragged = ref<Card | null>(null)
 const over = ref('')
 const movable = (card: Card) => !moving.value && (props.admin || !!card.order!.moves.length)
 function grab(event: DragEvent, card: Card) {
   event.dataTransfer!.effectAllowed = 'move'
   event.dataTransfer!.setData('text/plain', card.title)
-  // Доска перерисовывается после снимка, который браузер делает для курсора.
+  event.dataTransfer!.setDragImage(blank, 0, 0)
+  const box = (event.currentTarget as Element).getBoundingClientRect()
+  held = { x: event.clientX - box.x, y: event.clientY - box.y }
+  carried.value = { x: box.x, y: box.y, width: box.width }
+  // Страница меняется после начала переноса: иначе Chrome может его прервать.
   setTimeout(() => { dragged.value = card })
 }
 function drop(key: string) {
@@ -161,6 +171,8 @@ watch(toast, now => { hold(); if (now) wait() }, { immediate: true })
       <RequestCard v-else-if="request" :request="request" :titles="$props" :heard="heard ?? {}" />
     </section>
 
+    <div v-if="wide && dragged" class="carried" aria-hidden="true" inert :style="{ width: carried.width + 'px', translate: `${carried.x}px ${carried.y}px` }">
+      <BoardCard :card="dragged" :titles="$props" :open="false" /></div>
     <ShippingAsk :titles="$props" />
     <DoneAsk />
     <div aria-live="polite">
