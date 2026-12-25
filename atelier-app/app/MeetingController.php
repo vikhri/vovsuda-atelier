@@ -121,7 +121,7 @@ class MeetingController
                 if ($row->outcome === $data['outcome'] && $row->decision === $data['decision']) {
                     return; // Повтор того же итога.
                 }
-                Orders::reject('outcome', 'Итог уже записан, обновите очередь');
+                Orders::reject('outcome', 'Итог уже записан, обновите страницу');
             }
             if ($row->status !== 'held') {
                 Orders::reject('outcome', 'Сначала отметьте, что примерка состоялась');

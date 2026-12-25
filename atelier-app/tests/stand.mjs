@@ -37,7 +37,7 @@ try {
     await page.getByLabel('Почта').fill(accounts[role][0])
     await page.getByLabel('Пароль').fill(accounts[role][1])
     await page.getByText('Войти').click()
-    await page.getByRole('heading', { name: 'Очередь' }).waitFor()
+    await page.getByRole('heading', { name: 'Заказы' }).waitFor()
     const cookies = await context.cookies()
     for (const name of ['vovsuda_atelier_staging', 'vovsuda_atelier_xsrf_staging']) {
       const cookie = cookies.find(c => c.name === name)

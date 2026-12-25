@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
+import BoardCard from './BoardCard.vue'
 import Icon from './Icon.vue'
+import Menu from './Menu.vue'
 import OrderCard from './OrderCard.vue'
 import OrderForm from './OrderForm.vue'
 import RequestCard from './RequestCard.vue'
 import StaffBar from './StaffBar.vue'
-import { rows, TABS, useQueue } from './queue'
+import { changeStage, moving, reaches, toast } from './move'
+import { cards, DONE, useDesk, type Card, type Column } from './queue'
+import { picking, wide } from './screen'
 import type { Order, OrderRequest, Titles } from './format'
 
+/** Рабочее место: на компьютере доска и карточка поверх неё, на телефоне список и карточка отдельным экраном. */
 const props = defineProps<Titles & {
   admin: boolean
   orders: Order[]
@@ -16,74 +21,134 @@ const props = defineProps<Titles & {
   requests?: OrderRequest[]
   heard?: Record<string, string>
 }>()
-const all = computed(() => rows(props.orders, props.requests ?? [], props))
-const { tab, query, tabs, current, shown } = useQueue(() => all.value, () => props.admin)
+const all = computed(() => cards(props.orders, props.requests ?? [], props))
+const { place, query, found, columns, current, active } = useDesk(() => all.value, () => props, () => props.admin)
 const order = computed(() => props.card?.kind === 'order' ? props.orders.find(o => o.id === props.card!.id) : undefined)
 const request = computed(() => props.requests?.find(r => r.id === props.card?.id && props.card?.kind !== 'order'))
 const opened = computed(() => props.card ? props.card.kind + (props.card.id ?? '') : '')
-/** Раздел следует за открытой карточкой: после смены стадии заказ не пропадает из виду. */
-const place = computed(() => all.value.find(row => row.key === opened.value)?.tab)
-watch([opened, place], () => { if (place.value) tab.value = place.value }, { immediate: true })
 
-// На телефоне список и карточка — разные экраны: карточка открывается сверху, список — там, где его оставили.
-const narrow = () => matchMedia('(max-width:820px)').matches
+/** Закрытого много: сначала немного последних, остальное по кнопке. При поиске видно всё найденное. */
+const LIMIT = 8
+const whole = ref<string[]>([])
+const latest = (column: Column) => query.value || whole.value.includes(column.key) ? column.cards
+  : column.cards.filter(card => !card.old).slice(0, column.key === DONE ? LIMIT : undefined)
+/** Список на телефоне: выбранная стадия, найденное или всё, что в работе. */
+const list = computed(() => current.value ? latest(current.value) : query.value ? found.value : found.value.filter(c => c.place !== DONE && !c.old))
+const hidden = (column: Column) => column.cards.length - latest(column).length
+const nothing = computed(() => query.value ? `По запросу «${query.value}» ничего нет.` : 'Здесь сейчас пусто.')
+
+// Карточка: фокус на заголовок, после закрытия — обратно на карточку доски. Список на телефоне остаётся там, где его оставили.
 let left = 0
 watch(opened, (_, before) => { if (!before) left = scrollY }, { flush: 'pre' })
-watch(opened, async now => {
-  if (!narrow()) return
+watch(opened, async (now, before) => {
+  dirty = false
   await nextTick()
-  scrollTo(0, now ? 0 : left)
-  if (now) document.querySelector<HTMLElement>('.acard h2')?.focus({ preventScroll: true })
+  if (!wide.value) scrollTo(0, now ? 0 : left)
+  const target = now ? '.acard h2' : `[data-card="${before}"] .bc-title`
+  document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true })
 }, { flush: 'post' })
-onMounted(() => document.querySelector('.qrow[aria-current]')?.scrollIntoView({ block: 'nearest' }))
+
+/** Набранный и не отправленный текст случайно не теряем. */
+let dirty = false
+function typed(event: Event) {
+  if ((event.target as Element).matches('textarea, input:not([type=radio], [type=checkbox])')) dirty = true
+}
+const leave = () => !dirty || confirm('Закрыть карточку? Введённое не сохранится.')
+const shut = () => { if (leave()) router.visit('/atelier/orders', { preserveState: true, preserveScroll: true }) }
+function escape(event: KeyboardEvent) {
+  if (event.key === 'Escape' && props.card && wide.value && !document.querySelector('dialog[open]') && !picking()) shut()
+}
+const offs = [router.on('success', () => { dirty = false })]
+onMounted(() => addEventListener('keydown', escape))
+onBeforeUnmount(() => { removeEventListener('keydown', escape); offs.forEach(off => off()); clearTimeout(timer) })
+
+// Перетаскивание — вторая возможность, основная — список на карточке. Правила те же.
+const dragged = ref<Card | null>(null)
+const over = ref('')
+const fits = (key: string) => !!dragged.value?.order && reaches(dragged.value.order, key)
+function grab(event: DragEvent, card: Card) {
+  event.dataTransfer!.effectAllowed = 'move'
+  event.dataTransfer!.setData('text/plain', card.title)
+  // Доска перерисовывается после снимка, который браузер делает для курсора.
+  setTimeout(() => { dragged.value = card })
+}
+function drop(key: string) {
+  const card = dragged.value, ok = fits(key)
+  dragged.value = null
+  over.value = ''
+  if (!card?.order || key === card.place) return
+  if (!ok) {
+    toast.value = { alert: true, text: key === DONE ? 'Выдачу отмечают в карточке заказа, в блоке «Получение»' : 'Сразу в эту стадию перевести нельзя' }
+  } else changeStage(card.order, key, props)
+}
+
+let timer = 0
+/** Сообщение уходит само, но не пока на нём курсор или фокус. */
+const hold = () => clearTimeout(timer)
+const wait = () => { clearTimeout(timer); timer = window.setTimeout(() => { toast.value = null }, 12000) }
+watch(toast, now => { hold(); if (now) wait() }, { immediate: true })
 </script>
 
 <template>
   <div class="at staff adm" :class="{ 'has-card': card }">
-    <StaffBar section="orders" />
-    <main class="adm-body">
-      <section class="queue" aria-label="Очередь" scroll-region>
-        <h1 class="sr">Очередь</h1>
-        <div class="qtools">
-          <div class="qfind">
-            <div class="search"><Icon name="search" />
-              <input v-model="query" class="input" type="search" aria-label="Поиск" placeholder="Имя, изделие, телефон или номер" autocomplete="off"></div>
-            <button type="button" class="btn ghost square" aria-label="Обновить" title="Обновить" @click="router.reload()"><Icon name="reload" /></button>
-            <Link v-if="admin" class="btn add" href="/atelier/orders/new" preserve-state preserve-scroll><Icon name="plus" small /><span>Новый заказ</span></Link>
-          </div>
-          <div class="tabs" role="group" aria-label="Разделы очереди">
-            <button v-for="item in tabs" :key="item.key" type="button" :aria-pressed="item.key === current" @click="tab = item.key">
-              {{ item.title }} <span v-if="item.count" class="count">{{ item.count }}</span>
-              <span v-if="item.alert" class="dot"><span class="sr">, есть срочное</span></span>
-            </button>
-          </div>
-        </div>
-        <ul v-if="shown.length" class="qlist">
-          <li v-for="row in shown" :key="row.key">
-            <Link class="qrow" :class="{ flag: row.alerts.length }" :href="row.url" preserve-state preserve-scroll
-              :aria-current="row.key === opened ? 'true' : undefined">
-              <span class="main"><span class="who">{{ row.who }}</span><span class="item">{{ row.item }}</span></span>
-              <span class="aside"><span class="tag" :class="{ light: row.light }">{{ row.tag }}</span><span class="due">{{ row.due }}</span></span>
-              <span v-for="text in row.alerts" :key="text" class="meet alert"><Icon name="alert" small />{{ text }}</span>
-              <span v-if="row.info" class="meet"><Icon :name="row.tab === 'requests' ? 'phone' : 'cal'" small />{{ row.info }}</span>
-            </Link>
-          </li>
-        </ul>
-        <div v-else class="qempty">
-          <p>{{ query ? `По запросу «${query}» в разделе «${TABS[current]}» ничего нет.` : `В разделе «${TABS[current]}» сейчас пусто.` }}</p>
-          <button v-if="query" type="button" class="btn ghost sm" @click="query = ''">Сбросить поиск</button>
-        </div>
-      </section>
-      <section :key="opened" class="acard" aria-label="Карточка">
-        <Link v-if="card" class="back btn ghost sm" href="/atelier/orders" preserve-state preserve-scroll><Icon name="back" small />Очередь</Link>
-        <OrderCard v-if="order" :order="order" :admin="admin" :titles="$props" />
-        <OrderForm v-else-if="card?.kind === 'new'" :request="request ?? null" :services="services" />
-        <RequestCard v-else-if="request" :request="request" :services="services" :heard="heard ?? {}" />
-        <div v-else class="qempty">
-          <p>{{ admin ? 'Выберите заявку или заказ в очереди слева.' : 'Выберите заказ в очереди слева.' }}</p>
-          <p class="hint">Строки, которые ждут вашего решения, подсвечены и стоят первыми.</p>
-        </div>
-      </section>
+    <StaffBar section="orders" :inert="wide && !!card" />
+    <main v-show="wide || !card" class="adm-body" :inert="wide && !!card">
+      <h1 class="sr">Заказы</h1>
+      <div class="tools">
+        <div class="search"><Icon name="search" />
+          <input v-model="query" class="input" type="search" aria-label="Поиск" placeholder="Имя или изделие" autocomplete="off"></div>
+        <Menu class="btn ghost pick-stage" title="Показать стадию">
+          <template #trigger><span v-if="current" class="chip" :data-place="current.key"></span>
+            <span>{{ current?.title ?? 'Все стадии' }} <span class="count">({{ current?.count ?? active }})</span></span><Icon name="down" small /></template>
+          <button type="button" role="menuitemradio" class="menu-item" :aria-checked="!current" @click="place = null">
+            Все стадии<span class="count">{{ active }}</span></button>
+          <button v-for="column in columns" :key="column.key" type="button" role="menuitemradio" class="st" :data-place="column.key"
+            :aria-checked="column.key === current?.key" @click="place = column.key">{{ column.title }}<span class="count">{{ column.count }}</span></button>
+        </Menu>
+        <button type="button" class="btn ghost square" aria-label="Обновить" title="Обновить" @click="router.reload()"><Icon name="reload" /></button>
+        <Link v-if="admin" class="btn add" href="/atelier/orders/new" preserve-state preserve-scroll><Icon name="plus" small /><span>Новый заказ</span></Link>
+      </div>
+
+      <div v-if="wide" class="board" :class="{ one: current }" scroll-region>
+        <section v-for="column in current ? [current] : columns" :key="column.key" class="col" :data-place="column.key" :aria-label="column.title"
+          :class="{ drop: fits(column.key), over: over === column.key, off: dragged && !fits(column.key) && dragged.place !== column.key }"
+          @dragover="event => { if (dragged) { event.preventDefault(); over = column.key } }" @drop.prevent="drop(column.key)">
+          <h2 class="st" :data-place="column.key">{{ column.title }}<span class="count">{{ column.count }}</span></h2>
+          <ul class="cards" scroll-region>
+            <li v-for="card in latest(column)" :key="card.key" :draggable="!!card.order && !moving && !!(card.order.moves.length || card.order.undo)"
+              @dragstart="grab($event, card)" @dragend="dragged = null; over = ''">
+              <BoardCard :card="card" :titles="$props" :open="card.key === opened" :class="{ dragged: dragged?.key === card.key }" /></li>
+            <li v-if="hidden(column)"><button type="button" class="btn ghost sm older" @click="whole.push(column.key)">
+              {{ column.key === DONE ? 'Показать ещё' : 'Закрытые заявки' }}: {{ hidden(column) }}</button></li>
+            <li v-if="!column.cards.length" class="none">{{ query ? 'Не найдено' : 'Пусто' }}</li>
+          </ul>
+        </section>
+      </div>
+      <ul v-else-if="list.length || (current && hidden(current))" class="cards list">
+        <li v-for="card in list" :key="card.key"><BoardCard :card="card" :titles="$props" :open="false" /></li>
+        <li v-if="current && hidden(current)"><button type="button" class="btn ghost older" @click="whole.push(current.key)">
+          {{ current.key === DONE ? 'Показать ещё' : 'Закрытые заявки' }}: {{ hidden(current) }}</button></li>
+      </ul>
+      <div v-if="query ? !(current ?? { cards: found }).cards.length : !wide && !list.length" class="none">
+        <p>{{ nothing }}</p>
+        <button v-if="query" type="button" class="btn ghost sm" @click="query = ''">Сбросить поиск</button>
+      </div>
     </main>
+
+    <div v-if="card && wide" class="veil" @click="shut"></div>
+    <section v-if="card" :key="opened" class="acard" :role="wide ? 'dialog' : undefined" :aria-modal="wide || undefined" aria-labelledby="card-title" @input="typed">
+      <Link v-if="wide" class="close" href="/atelier/orders" aria-label="Закрыть карточку" title="Закрыть" preserve-state preserve-scroll :on-before="leave"><Icon name="close" /></Link>
+      <Link v-else class="back btn ghost sm" href="/atelier/orders" preserve-state preserve-scroll :on-before="leave"><Icon name="back" small />Заказы</Link>
+      <OrderCard v-if="order" :order="order" :admin="admin" :titles="$props" />
+      <OrderForm v-else-if="card.kind === 'new'" :request="request ?? null" :services="services" />
+      <RequestCard v-else-if="request" :request="request" :services="services" :heard="heard ?? {}" />
+    </section>
+
+    <div aria-live="polite">
+      <div v-if="toast" class="toast" :class="{ bad: toast.alert }" @mouseenter="hold" @mouseleave="wait" @focusin="hold" @focusout="wait">
+        <p>{{ toast.text }}<small v-if="toast.note">{{ toast.note }}</small></p>
+        <button type="button" aria-label="Убрать сообщение" @click="toast = null"><Icon name="close" small /></button>
+      </div>
+    </div>
   </div>
 </template>

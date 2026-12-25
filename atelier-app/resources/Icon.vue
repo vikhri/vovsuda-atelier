@@ -13,6 +13,10 @@ const paths = {
   cal: 'M3.5 5h17v15.5h-17zM3.5 10h17M8 3v4M16 3v4',
   out: 'M8 5h11v11M19 5L5 19',
   plus: 'M12 5v14M5 12h14',
+  more: 'M5 11.5v1M12 11.5v1M19 11.5v1',
+  down: 'M6 9.5l6 6 6-6',
+  ruble: 'M9 20.5v-17h5a4.7 4.7 0 010 9.4H6M6 16.7h8',
+  bag: 'M5 8h14l1 12.5H4L5 8zM8.5 8V6.5a3.5 3.5 0 017 0V8',
   reload: 'M19.5 12a7.5 7.5 0 11-2.2-5.3L20 9.5M20 4v5.5h-5.5',
 }
 export type IconName = keyof typeof paths

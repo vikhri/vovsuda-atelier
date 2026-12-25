@@ -91,6 +91,11 @@ export type CrmState = {
   candidates: { id: number; name: string; phones: string[]; email: string | null }[]
 }
 
+export const CRM_STATE: Record<CrmState['state'], string> = {
+  sent: 'Передан', waiting: 'Ждёт отправки', retry: 'Не отправлен, повторим сами',
+  failed: 'Не принят', choice: 'Нужно выбрать клиента', none: 'Не передаётся',
+}
+
 /** Письмо о заказе или заявке, только администратору. */
 export type Notice = {
   id: number

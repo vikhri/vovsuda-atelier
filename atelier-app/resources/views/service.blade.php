@@ -2,7 +2,7 @@
 @php
     $staff = request()->is('atelier/orders*', 'atelier/requests*', 'atelier/staff*', 'atelier/notices*', 'atelier/login', 'atelier/invite*');
     $cabinet = request()->is('atelier/kabinet*', 'atelier/oplata');
-    [$url, $label] = $staff ? ['/atelier/orders', 'К очереди'] : ($cabinet ? ['/atelier/kabinet', 'К моим заказам'] : ['/atelier/', 'На главную ателье']);
+    [$url, $label] = $staff ? ['/atelier/orders', 'К заказам'] : ($cabinet ? ['/atelier/kabinet', 'К моим заказам'] : ['/atelier/', 'На главную ателье']);
 @endphp
 <!doctype html>
 <html lang="ru">
