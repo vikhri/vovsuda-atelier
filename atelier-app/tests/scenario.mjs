@@ -2706,14 +2706,27 @@ try {
       }
     }
     const errors = []
+    /** Часы страницы переводит тест: они стоят, пока сервер не ответил, иначе на медленной машине истекает предел ожидания. */
+    const clocked = async page => {
+      const flying = new Set()
+      page.on('request', request => flying.add(request))
+      for (const end of ['requestfinished', 'requestfailed']) page.on(end, request => flying.delete(request))
+      page.answered = () => until(async () => !flying.size)
+      page.on('pageerror', error => errors.push(error.message))
+      await page.clock.install()
+      return page
+    }
+    const tick = async page => {
+      await page.clock.runFor(1000)
+      await page.waitForTimeout(30)
+      await page.answered()
+    }
     const window2 = async (from, viewport = { width: 1482, height: 760 }) => {
       const context = await browser.newContext({ viewport, storageState: await from.context().storageState() })
       await context.addInitScript(ears)
       const page = await context.newPage()
       page.setDefaultTimeout(6500)
-      page.on('pageerror', error => errors.push(error.message))
-      await page.clock.install()
-      return page
+      return clocked(page)
     }
     const start = async page => {
       const first = page.waitForResponse(base + '/bell')
@@ -2725,12 +2738,11 @@ try {
     const soon = async (page, check, what) => {
       for (let i = 0; i < 45; i++) {
         if (await check()) return
-        await page.clock.runFor(1000)
-        await page.waitForTimeout(30)
+        await tick(page)
       }
       throw new Error('Не дождались: ' + what)
     }
-    const passed = async page => { for (let i = 0; i < 23; i++) { await page.clock.runFor(1000); await page.waitForTimeout(20) } }
+    const passed = async page => { for (let i = 0; i < 23; i++) await tick(page) }
     const badge = page => page.locator('.bell-count')
     const count = async page => await badge(page).count() ? Number(await badge(page).textContent()) : 0
     const button = page => page.getByRole('button', { name: /^Уведомления/ })
@@ -2790,8 +2802,7 @@ try {
     assert.deepEqual(Object.keys(top).sort(), ['at', 'customer', 'fresh', 'garment', 'id', 'text', 'url'])
 
     // Две вкладки одного сотрудника: сигналит одна.
-    const twin = await boss.context().newPage()
-    await twin.clock.install()
+    const twin = await clocked(await boss.context().newPage())
     await start(twin)
     await twin.locator('.tools').click({ position: { x: 700, y: 5 } })
     const loud = await heard(boss)
@@ -2841,6 +2852,17 @@ try {
     assert.equal(talk.length, 1) // Несколько подряд об одном заказе — одна строка.
     assert(!JSON.stringify(await bell(admin)).includes(inner))
     assert(!(await bell(master)).events.some(e => e.text === 'Новое сообщение' && e.garment === 'Перенос ' + tag))
+
+    // Событие между загрузкой страницы и первой проверкой: сигнала о нём нет, но карточка его догоняет.
+    let release
+    const held = new Promise(resolve => { release = resolve })
+    await boss.route('**/atelier/bell', async route => { await held; await route.continue() }, { times: 1 })
+    await boss.goto(base + '/orders/' + slow)
+    assert.equal(await now(), 'work')
+    await move(master, slow, 'fitting')
+    release()
+    await soon(boss, async () => await now() === 'fitting', 'карточка догнала событие')
+    await move(master, slow, 'work')
 
     // Примерка: ответ клиента слышат оба.
     const visits = '/orders/' + id + '/meetings'

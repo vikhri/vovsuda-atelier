@@ -5,10 +5,10 @@ import { beat } from './bell'
 import { toast } from './move'
 import type { Order, OrderRequest } from './format'
 
-type Desk = { orders: Order[]; requests?: OrderRequest[]; card: { kind: 'order' | 'request' | 'new'; id: number | null } | null }
+type Desk = { event: number; orders: Order[]; requests?: OrderRequest[]; card: { kind: 'order' | 'request' | 'new'; id: number | null } | null }
 
 /**
- * Доска обновляет себя сама, когда у сотрудника появилось событие или изменилось число заказов.
+ * Доска обновляет себя сама, когда у сотрудника появилось событие новее неё или изменилось число заказов.
  * Пока человек занят, новое ждёт: данные меняются, только когда это ничему не помешает.
  *
  * @param busy идёт перенос, перевод или набор текста, открыто окно или список
@@ -55,7 +55,7 @@ export function useFresh(desk: () => Desk, busy: () => boolean) {
   }
 
   watch(beat, now => {
-    if (now && (now.news || now.orders !== desk().orders.length)) due = true
+    if (now && (now.newest > desk().event || now.orders !== desk().orders.length)) due = true
     run()
   })
   const offs = [

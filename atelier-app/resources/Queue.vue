@@ -22,6 +22,7 @@ import type { Order, OrderRequest, Titles } from './format'
 /** Рабочее место: на компьютере доска и карточка поверх неё, на телефоне список и карточка отдельным экраном. */
 const props = defineProps<Titles & {
   admin: boolean
+  event: number
   orders: Order[]
   card: { kind: 'order' | 'request' | 'new'; id: number | null; uuid?: string } | null
   requests?: OrderRequest[]

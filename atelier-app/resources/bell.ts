@@ -11,8 +11,8 @@ export const events = ref<BellEvent[]>([])
 export const unread = ref(0)
 /** Новые строки открытого списка: на сервере они уже прочитаны, а отметка остаётся, пока список не закроют. */
 export const lit = ref(new Set<number>())
-/** Ответ на каждую проверку: пришло ли новое и сколько заказов видит сотрудник. */
-export const beat = shallowRef<{ news: boolean; orders: number } | null>(null)
+/** Ответ на каждую проверку: пришло ли новое, номер последнего события и сколько заказов видит сотрудник. */
+export const beat = shallowRef<{ news: boolean; newest: number; orders: number } | null>(null)
 /** Спросить, можно ли уйти из открытой карточки. false — в ней осталось несохранённое. */
 export const leaving = shallowRef<(() => Promise<boolean>) | null>(null)
 /** В открытой карточке есть набранное: страницу без спроса не меняем. */
@@ -39,7 +39,7 @@ async function load() {
     if (opened) data.events.forEach(e => { if (e.fresh) lit.value.add(e.id) })
     const loud = came.find(e => e.fresh)
     if (loud) ring(loud.id)
-    beat.value = { news: came.length > 0, orders: data.orders }
+    beat.value = { news: came.length > 0, newest: data.events[0]?.id ?? 0, orders: data.orders }
   } catch (e) {
     // Вход закончился, например компьютер спал: вместо устаревшей доски — экран входа. Связь пропала — спросим в следующий раз.
     if (mine === turn && axios.isAxiosError(e) && e.response?.status === 401 && !holding.value?.()) router.visit(location.pathname)

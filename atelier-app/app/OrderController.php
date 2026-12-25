@@ -58,6 +58,7 @@ class OrderController
     private function desk(Request $request, ?array $card = null): Response
     {
         $admin = $request->user()->isAdmin();
+        $event = Bell::last(); // До чтения заказов: что случится позже, страница догонит сама.
 
         $query = Orders::for($request->user())
             ->select('id', 'customer', 'phone', 'garment', 'service', 'stage', 'due', 'notes',
@@ -217,6 +218,7 @@ class OrderController
         ])->values();
 
         return Inertia::render('Queue', [
+            'event' => $event,
             'orders' => $orders,
             'card' => $card,
             'admin' => $admin,

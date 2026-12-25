@@ -32,6 +32,12 @@ final class Bell
         ]);
     }
 
+    /** Номер последнего события. По нему страница узнаёт, что её доска старше списка. */
+    public static function last(): int
+    {
+        return (int) DB::table('staff_events')->max('id');
+    }
+
     /**
      * Последние события для сотрудника. orders — сколько заказов он видит: по этому числу страница узнаёт,
      * что заказ появился или пропал с доски без события, например вернулся в согласование.
@@ -42,7 +48,7 @@ final class Bell
     public static function view(Employee $me, bool $read = false): array
     {
         // Сначала отметка, потом список: событие, которое появится между ними, останется непрочитанным.
-        $last = (int) DB::table('staff_events')->max('id');
+        $last = self::last();
         $seen = $me->events_seen ?? $last;
         if ($me->events_seen !== $last && ($read || $me->events_seen === null)) {
             $me->forceFill(['events_seen' => $last])->save();
