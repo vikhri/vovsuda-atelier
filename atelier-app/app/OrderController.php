@@ -51,7 +51,7 @@ class OrderController
             : $this->desk($request, ['kind' => 'request', 'id' => $id]);
     }
 
-    /** Рабочее место: очередь и открытая рядом карточка. */
+    /** Рабочее место: доска заказов и открытая поверх неё карточка. */
     private function desk(Request $request, ?array $card = null): Response
     {
         $admin = $request->user()->isAdmin();
@@ -276,7 +276,7 @@ class OrderController
                 $source = DB::table('order_requests')->lockForUpdate()->find($requestId);
                 abort_unless($source, 404);
                 if ($source->status !== 'new') {
-                    Orders::reject('request_id', 'Заявка уже обработана, обновите очередь');
+                    Orders::reject('request_id', 'Заявка уже обработана, обновите страницу');
                 }
             }
             $uuid = Str::uuid()->toString();
@@ -344,14 +344,14 @@ class OrderController
                 Orders::reject('to', 'Заказ закрыт: изделие выдано или заказ отменён');
             }
             if ($order->stage !== $data['from']) {
-                Orders::reject('to', 'Стадия уже изменена, обновите очередь');
+                Orders::reject('to', 'Стадия уже изменена, обновите страницу');
             }
             if (!Workflow::allows($order->service, $order->stage, $data['to'])) {
                 Orders::reject('to', 'Такой переход не согласован');
             }
             Orders::moveStage($order, $data['to'], $request->user()->id);
         });
-        return redirect('/atelier/orders/'.$id);
+        return self::home($request, $id);
     }
 
     /** Возврат последнего действующего перехода. В истории остаются обе записи. */
@@ -371,10 +371,16 @@ class OrderController
             }
             $top = Workflow::undoable($history);
             if (!$top || $top->id !== $change || $top->to_stage !== $order->stage) {
-                Orders::reject('change', 'Стадия уже изменена, обновите очередь');
+                Orders::reject('change', 'Стадия уже изменена, обновите страницу');
             }
             Orders::moveStage($order, $top->from_stage, $request->user()->id, $top->id);
         });
-        return redirect('/atelier/orders/'.$id);
+        return self::home($request, $id);
+    }
+
+    /** Стадию меняют и с доски: тогда карточка не открывается. */
+    private static function home(Request $request, int $id)
+    {
+        return redirect('/atelier/orders'.($request->boolean('board') ? '' : '/'.$id));
     }
 }

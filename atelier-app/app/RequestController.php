@@ -186,12 +186,13 @@ class RequestController
                 return; // Повтор.
             }
             if ($row->status !== $data['from']) {
-                Orders::reject('status', 'Заявка уже изменена, обновите очередь');
+                Orders::reject('status', 'Заявка уже изменена, обновите страницу');
             }
             DB::table('order_requests')->where('id', $id)->update([
                 'status' => $data['to'], 'handled_by' => $request->user()->id, 'handled_at' => now(),
             ]);
         });
-        return redirect('/atelier/requests/'.$id);
+        // С доски заявку закрывают, не открывая карточку.
+        return redirect($request->boolean('board') ? '/atelier/orders' : '/atelier/requests/'.$id);
     }
 }
