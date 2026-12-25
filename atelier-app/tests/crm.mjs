@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 
 // Имитация RetailCRM API v5 для теста: только методы, которые вызывает приложение, с проверками
 // из https://rest-api-docs.retailcrm.ru/v5/. Поведение настоящей CRM она не доказывает.
-const STATUSES = ['sewing', 'fixes', 'finishing', 'ready', 'issued', 'sent', 'delivered'].map(s => 'atelier-' + s)
+const STATUSES = ['prepay', 'work', 'fitting', 'ready', 'payment', 'issued', 'sent', 'delivered'].map(s => 'atelier-' + s)
 const byCode = codes => Object.fromEntries(codes.map(code => [code, { code, name: code, active: true }]))
 
 export async function startCrm() {

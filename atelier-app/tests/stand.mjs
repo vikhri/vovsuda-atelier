@@ -60,10 +60,10 @@ try {
   await admin.getByLabel('Вид услуги').selectOption('pattern')
   await admin.getByText('Создать заказ').click()
   const card = admin.locator('.acard')
-  await card.getByRole('button', { name: /Выставить счёт: этап 1/ }).click()
-  await card.getByText('Ждём оплату в кабинете клиента').waitFor()
+  // Счёт на первый этап уходит сам.
+  await card.getByText('Ждём оплату: этап 1').waitFor()
   const order = (await queue(admin)).find(o => o.garment === garment)
-  assert.deepEqual([order.billing.balance, order.billing.invoice.kind, order.billing.invoice.amount], [1300000, 'stage1', 200000])
+  assert.deepEqual([order.stage, order.billing.balance, order.billing.invoice.kind, order.billing.invoice.amount], ['prepay', 1300000, 'stage1', 200000])
 
   // Заявка с формы гостем: файл, подтверждение, заявка и вложение у администратора.
   const guestContext = await browser.newContext({ httpCredentials, viewport: { width: 360, height: 800 } })
@@ -105,7 +105,7 @@ try {
   await master.goto(base + '/orders/' + order.id)
   await master.locator('.acard').getByText(garment).waitFor()
   const html = await (await master.request.get(base + '/orders')).text()
-  assert(html.includes(mark) && !/price|deposit|payments|balance/.test(html))
+  assert(html.includes(mark) && !/price|deposit|payments|balance|admin_notes/.test(html))
   assert.equal((await master.request.post(base + '/orders/' + order.id + '/invoices', {
     data: { kind: 'stage1', work: 1, delivery: '0' }, maxRedirects: 0, headers: { Accept: 'application/json' },
   })).status(), 419)

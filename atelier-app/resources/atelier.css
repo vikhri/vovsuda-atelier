@@ -195,7 +195,7 @@ background:var(--field);
 .col.off { opacity:.45 }
 .col.drop > .cards { outline:2px dashed var(--st-deep); outline-offset:-2px; background:color-mix(in srgb,var(--st) 40%,transparent) }
 .col.drop.over > .cards { background:var(--st) }
-.col h2 { font-size:15px; font-weight:500; letter-spacing:0 }
+.col h2 { min-height:46px; font-size:15px; font-weight:500; letter-spacing:0 }
 .col .count { margin-left:auto }
 .cards { list-style:none; margin:0; padding:var(--s2) 0 var(--s4); display:grid; align-content:start; gap:var(--s2); overflow:hidden auto; scrollbar-width:thin }
 .board.one { grid-auto-columns:minmax(0,1fr) }
@@ -270,7 +270,8 @@ background:var(--field);
 .visit-name { display:flex; justify-content:space-between; align-items:center; gap:var(--s3); font-weight:500 }
 .visit-when { font-size:20px!important; line-height:1.25; margin-top:calc(-1*var(--s2)) }
 .visit form,.blk form.visit { display:grid; gap:var(--s4); padding:var(--s4); background:var(--field) }
-.field .input[type=datetime-local] { max-width:280px }
+.when { display:flex; flex-wrap:wrap; gap:var(--s3); max-width:380px }
+.when .field { flex:1 1 160px }
 .panel { display:grid; gap:var(--s4); padding:var(--s4); background:var(--field) }
 .danger { color:var(--alert); border-color:var(--alert) }
 .bill { display:grid; gap:var(--s4) }

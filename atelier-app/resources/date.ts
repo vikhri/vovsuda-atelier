@@ -36,30 +36,54 @@ export const today = () => {
   return iso(now.getFullYear(), now.getMonth(), now.getDate())
 }
 
+/** Время примерки: ЧЧ:ММ. */
+export const isTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
+/** Введённый текст → ЧЧ:ММ, а если это ещё не время — текст как есть. Одни часы — только когда ввод закончен: 15 → 15:00. */
+export function readTime(text: string, done = false): string {
+  const [, h, m] = text.match(/^(\d{1,2}):(\d{2})$/) ?? (done ? text.match(/^(\d{1,2}):?()$/) : null) ?? []
+  const value = h ? two(h) + ':' + (m || '00') : text
+  return isTime(value) ? value : text
+}
+/** Дата и время вместе, как их отдаёт WhenField. */
+export function isWhen(value: string): boolean {
+  const [date, time = ''] = value.split('T')
+  return isDate(date) && isTime(time)
+}
+
 /**
- * Обработка ввода: точки ставятся сами, вместо них годятся пробел, запятая и дефис, лишняя цифра дату не меняет.
+ * Обработка ввода: разделители ставятся сами, вместо них годятся пробел, запятая и дефис, лишняя цифра значение не меняет.
  * Курсор остаётся у той же цифры. Возвращает новый текст.
+ *
+ * @param source введённое, если его уже поправили
+ * @param sizes сколько цифр в каждой части
  */
-export function typeDate(input: HTMLInputElement, before: string): string {
-  const raw = input.value, caret = input.selectionStart ?? raw.length
-  const parts = (isDate(raw.trim()) ? showDate(raw.trim()) : raw).split(/\D+/)
+function typeParts(input: HTMLInputElement, before: string, source: string, sizes: number[], mark: string): string {
+  const raw = input.value, caret = input.selectionStart ?? raw.length, last = sizes.length - 1
+  const parts = source.split(/\D+/)
   if (!parts[0]) parts.shift()
-  // Лишние цифры дня и месяца переходят в следующую часть, если она пуста.
-  for (const i of [0, 1]) if (parts[i]?.length > 2 && !parts[i + 1]) {
-    parts[i + 1] = parts[i].slice(2)
-    parts[i] = parts[i].slice(0, 2)
+  // Лишние цифры переходят в следующую часть, если она пуста.
+  for (let i = 0; i < last; i++) if (parts[i]?.length > sizes[i] && !parts[i + 1]) {
+    parts[i + 1] = parts[i].slice(sizes[i])
+    parts[i] = parts[i].slice(0, sizes[i])
   }
-  if (parts.length > 3 && !parts[3]) parts.length = 3
-  const fits = parts.length <= 3 && parts.every((part, i) => part.length <= (i < 2 ? 2 : 4))
-  const text = fits ? parts.join('.') : before
+  if (parts.length > sizes.length && !parts[sizes.length]) parts.length = sizes.length
+  const fits = parts.length <= sizes.length && parts.every((part, i) => part.length <= sizes[i])
+  const text = fits ? parts.join(mark) : before
   if (text === raw) return text
 
   let left = Math.max(0, digits(raw.slice(0, caret)) - Math.max(0, digits(raw) - digits(text)))
   let at = 0
   while (left > 0 && at < text.length) if (/\d/.test(text[at++])) left--
   // Разделитель только что набрали — курсор за ним.
-  if (/\D/.test(raw[caret - 1] ?? '0') && text[at] === '.') at++
+  if (/\D/.test(raw[caret - 1] ?? '0') && text[at] === mark) at++
   input.value = text
   input.setSelectionRange(at, at)
   return text
 }
+export function typeDate(input: HTMLInputElement, before: string): string {
+  const raw = input.value.trim()
+  return typeParts(input, before, isDate(raw) ? showDate(raw) : input.value, [2, 2, 4], '.')
+}
+/** Часа больше 23 нет, поэтому 930 — это 9:30. */
+export const typeTime = (input: HTMLInputElement, before: string) =>
+  typeParts(input, before, input.value.replace(/^\s*([3-9](?=\d)|2(?=[4-9]))/, '$1:'), [2, 2], ':')

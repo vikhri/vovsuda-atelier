@@ -72,6 +72,8 @@ async function pick(day: string) {
   text.value = showDate(day)
   close()
   await nextTick()
+  // Выбор в календаре — тоже ввод: карточка сотрудника не закроется без вопроса.
+  box.value?.querySelector('input')!.dispatchEvent(new Event('input', { bubbles: true }))
   emit('done')
 }
 function month(step: number) {

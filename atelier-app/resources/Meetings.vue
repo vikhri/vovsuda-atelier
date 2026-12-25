@@ -5,6 +5,8 @@ import Blk from './Blk.vue'
 import FieldError from './FieldError.vue'
 import Icon from './Icon.vue'
 import Menu from './Menu.vue'
+import WhenField from './WhenField.vue'
+import { isWhen } from './date'
 import { DECISION, meetingTitle, whenLong, type Meeting, type Order, type Titles } from './format'
 import { heldMeeting, openMeeting, type Step } from './step'
 
@@ -35,14 +37,24 @@ async function ask(name: string) {
 }
 watch(() => [current.value?.id, current.value?.status, props.order.stage, props.order.frozen].join(), () => { asking.value = '' }, { flush: 'sync' })
 
-function run(action: string) {
+/** Время дописано. Если нет, показываем ошибку, а фокус ставим в первое неверное поле. */
+async function timed(form: { starts_at: string; clearErrors(): unknown; setError(field: 'starts_at', text: string): unknown }) {
+  form.clearErrors()
+  if (isWhen(form.starts_at)) return true
+  form.setError('starts_at', 'Проверьте дату и время, например 25.12.2026 и 15:30')
+  await nextTick()
+  box.value?.querySelector<HTMLElement>('.when [aria-invalid=true]')?.focus()
+  return false
+}
+async function run(action: string) {
   const meeting = current.value!
   if ((action === 'move' || action === 'request') && asking.value !== action) {
     act.clearErrors()
-    act.starts_at = meeting.starts_at.replace(' ', 'T')
+    act.starts_at = meeting.starts_at.slice(0, 16).replace(' ', 'T')
     act.note = ''
     return ask(action)
   }
+  if (action === 'move' && !await timed(act)) return
   act.action = action
   act.from = meeting.status
   act.post(url() + '/' + meeting.id + '/status', { preserveScroll: true, onSuccess() {
@@ -51,7 +63,9 @@ function run(action: string) {
   } })
 }
 const record = () => result.post(url() + '/' + current.value!.id + '/outcome', { preserveScroll: true, onSuccess: () => result.reset() })
-const offer = () => propose.post(url(), { preserveScroll: true, onSuccess: () => propose.reset() })
+async function offer() {
+  if (await timed(propose)) propose.post(url(), { preserveScroll: true, onSuccess: () => propose.reset() })
+}
 
 const wish = computed(() => current.value?.status === 'reschedule' ? current.value.history.at(-1)?.note : null)
 /** Прежние времена встречи, если её переносили. */
@@ -84,10 +98,7 @@ const moved = (meeting: Meeting) => [...new Set(meeting.history.map(h => h.start
           <div><button class="btn" :disabled="result.processing">Записать итог</button></div>
         </form>
         <form v-else-if="asking === 'move' || asking === 'request'" @submit.prevent="run(asking)">
-          <div v-if="asking === 'move'" class="field">
-            <label for="s-move">Новое время</label>
-            <input id="s-move" v-model="act.starts_at" class="input" type="datetime-local" required>
-          </div>
+          <WhenField v-if="asking === 'move'" id="s-move" v-model="act.starts_at" title="Новое время" :invalid="!!act.errors.starts_at" describedby="s-move-error" />
           <div v-else class="field">
             <label for="s-wish">Пожелание клиента по времени</label>
             <input id="s-wish" v-model="act.note" class="input" maxlength="500" required>
@@ -105,16 +116,13 @@ const moved = (meeting: Meeting) => [...new Set(meeting.history.map(h => h.start
             <button v-for="action in rare" :key="action" type="button" role="menuitem" class="menu-item" @click="run(action)">{{ ACTION[action] }}</button>
           </Menu>
         </div>
-        <FieldError v-if="act.hasErrors">{{ act.errors.action || act.errors.starts_at || 'Проверьте время и повторите' }}</FieldError>
+        <FieldError v-if="act.hasErrors" id="s-move-error">{{ act.errors.action || act.errors.starts_at || 'Проверьте время и повторите' }}</FieldError>
       </div>
 
       <template v-if="order.can_meet">
         <form v-if="asking === 'meet'" class="visit" @submit.prevent="offer">
-          <div class="field">
-            <label for="s-time">Время следующей примерки</label>
-            <input id="s-time" v-model="propose.starts_at" class="input" type="datetime-local" required>
-          </div>
-          <FieldError v-if="propose.hasErrors">{{ propose.errors.starts_at || 'Проверьте время' }}</FieldError>
+          <WhenField id="s-time" v-model="propose.starts_at" title="Время следующей примерки" :invalid="!!propose.errors.starts_at" describedby="s-time-error" />
+          <FieldError v-if="propose.hasErrors" id="s-time-error">{{ propose.errors.starts_at || 'Проверьте время' }}</FieldError>
           <div class="acts">
             <button class="btn" :class="{ ghost: now.main !== 'meet' }" :disabled="propose.processing">Предложить время</button>
             <button type="button" class="btn ghost" @click="asking = ''">Не назначать</button>

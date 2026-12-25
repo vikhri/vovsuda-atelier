@@ -8,7 +8,6 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
-
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
@@ -32,6 +31,7 @@ class DatabaseSeeder extends Seeder
                 'email' => ['anna@example.test', 'irina@example.test'][$index],
                 'garment' => $garment,
                 'service' => ['pattern', 'custom'][$index],
+                'stage' => ['prepay', 'work'][$index],
                 'due' => today()->addDays(4 + $index)->toDateString(),
                 'notes' => ['Уточнить длину на примерке', 'Ткань клиента'][$index],
                 'price' => 2500000, 'deposit' => [1250000, 750000][$index],
