@@ -1,15 +1,11 @@
 <script setup lang="ts">
 import { useForm } from '@inertiajs/vue3'
 import FieldError from './FieldError.vue'
-import type { CrmState } from './format'
+import { CRM_STATE, type CrmState } from './format'
 
 const props = defineProps<{ id: number; crm: CrmState }>()
 const retry = useForm({})
 const choice = useForm({ customer: null as number | null })
-const titles = {
-  sent: 'Передан', waiting: 'Ждёт отправки', retry: 'Не отправлен, повторим сами',
-  failed: 'Не принят', choice: 'Нужно выбрать клиента', none: 'Не передаётся',
-}
 const url = () => '/atelier/orders/' + props.id + '/crm/'
 function choose(customer: number | null) {
   choice.customer = customer
@@ -20,7 +16,7 @@ function choose(customer: number | null) {
 <template>
   <dl class="kv">
     <dt>Заказ в CRM</dt>
-    <dd><span :class="{ bad: ['retry', 'failed', 'choice'].includes(crm.state) }">{{ titles[crm.state] }}</span>
+    <dd><span :class="{ bad: ['retry', 'failed', 'choice'].includes(crm.state) }">{{ CRM_STATE[crm.state] }}</span>
       <a v-if="crm.url" :href="crm.url" target="_blank" rel="noopener noreferrer" class="small">открыть</a></dd>
   </dl>
   <FieldError v-if="crm.error">{{ crm.error }}</FieldError>

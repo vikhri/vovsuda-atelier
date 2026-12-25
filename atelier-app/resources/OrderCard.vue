@@ -1,88 +1,78 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import Blk from './Blk.vue'
+import CardHead from './CardHead.vue'
 import ClientEmail from './ClientEmail.vue'
 import Crm from './Crm.vue'
 import Files from './Files.vue'
+import Fold from './Fold.vue'
 import Handover from './Handover.vue'
 import Icon from './Icon.vue'
 import Meetings from './Meetings.vue'
 import Notices from './Notices.vue'
 import Payments from './Payments.vue'
-import Stage from './Stage.vue'
-import Step from './Step.vue'
-import { day, tel, type Order, type Titles } from './format'
-import { orderTag, problems } from './queue'
-import { onMeeting, step } from './step'
+import StageBlock from './StageBlock.vue'
+import { CRM_STATE, tel, type Order, type Titles } from './format'
+import { dueOf } from './queue'
+import { goTo, problems, step } from './step'
 import { story } from './story'
 
+/** Карточка заказа из отдельных блоков. Действие есть только в своём блоке, закрашенная кнопка одна: её выбирает step.ts. */
 const props = defineProps<{ order: Order; admin: boolean; titles: Titles }>()
-/** Пока на ярлыке примерка, смена стадии и отметки стоят в своих блоках. */
-const busy = computed(() => onMeeting(props.order))
+const now = computed(() => step(props.order, props.titles))
+const wrong = computed(() => problems(props.order))
+const due = computed(() => dueOf(props.order))
+const past = computed(() => story(props.order, props.titles))
+const trouble = (block: string) => wrong.value.some(p => p.block === block)
 </script>
 
 <template>
-  <div class="acard-head">
-    <div>
-      <h2 tabindex="-1">{{ order.customer }}</h2>
-      <p class="meta">{{ order.garment }} · № {{ order.id }} · {{ titles.services[order.service] ?? order.service }}</p>
-    </div>
-    <span class="tag" :class="{ light: order.frozen }">{{ orderTag(order, titles) }}</span>
+  <CardHead :title="order.garment" :who="order.customer" :no="'№ ' + order.id" :due="due.due" :tone="due.tone" />
+  <div v-if="wrong.length" class="wrongs">
+    <button v-for="item in wrong" :key="item.text" type="button" class="notice alert" @click="goTo(item.block)"><Icon name="alert" />{{ item.text }}</button>
   </div>
-  <p v-for="text in problems(order)" :key="text" class="notice alert"><Icon name="alert" />{{ text }}</p>
-  <Step :order="order" :titles="titles" />
+  <StageBlock :order="order" :titles="titles" :now="now" />
   <div class="grid2">
-    <div>
-      <section class="blk">
-        <h3>Клиент</h3>
+    <div class="stack">
+      <Blk id="task">
+        <dl class="kv"><dt>Услуга</dt><dd>{{ titles.services[order.service] ?? order.service }}</dd></dl>
+        <h4>Заметки</h4>
+        <p :class="order.notes ? 'pre note' : 'muted'">{{ order.notes || 'Рабочих заметок нет.' }}</p>
+        <template v-if="order.reference || order.attachments.length">
+          <h4>Из заявки</h4>
+          <p v-if="order.reference"><a :href="order.reference" target="_blank" rel="noopener noreferrer nofollow">{{ order.reference }}</a></p>
+          <Files :files="order.attachments" />
+        </template>
+      </Blk>
+      <Meetings :order="order" :titles="titles" :now="now" />
+      <Handover :order="order" :admin="admin" :titles="titles" :now="now" />
+    </div>
+    <div class="stack">
+      <Blk id="client" :now="now.block === 'client'">
         <dl class="kv">
+          <dt>Имя</dt><dd>{{ order.customer }}</dd>
           <dt>Телефон</dt><dd><a :href="tel(order.phone)">{{ order.phone }}</a></dd>
           <template v-if="admin">
-            <ClientEmail :id="order.id" :email="order.email ?? null" />
+            <ClientEmail :id="order.id" :email="order.email ?? null" :need="now.main === 'email'" />
             <dt>Telegram</dt><dd>{{ order.no_telegram ? 'нет или неудобно' : 'можно писать' }}</dd>
           </template>
         </dl>
-      </section>
-      <section class="blk">
-        <h3>Заказ</h3>
-        <dl class="kv">
-          <dt>Дата выдачи</dt><dd>{{ day(order.due) }}</dd>
-          <dt>Стадия</dt><dd>{{ titles.stages[order.stage] ?? order.stage }}</dd>
-        </dl>
-        <div v-if="busy && (order.moves.length || order.undo)" class="acts"><Stage :order="order" :stages="titles.stages" /></div>
-      </section>
-      <section class="blk">
-        <h3>Заметки</h3>
-        <p :class="order.notes ? 'pre note' : 'muted'">{{ order.notes || 'Рабочих заметок нет.' }}</p>
-      </section>
-      <section v-if="order.reference || order.attachments.length" class="blk">
-        <h3>Из заявки</h3>
-        <p v-if="order.reference"><a :href="order.reference" target="_blank" rel="noopener noreferrer nofollow">{{ order.reference }}</a></p>
-        <Files :files="order.attachments" />
-      </section>
-      <section v-if="order.billing" class="blk">
-        <h3>Расчёты</h3>
-        <Payments :id="order.id" :billing="order.billing" :email="order.email ?? null"
-          :delivery="order.handover.method === 'delivery'" :repair="order.service === 'repair'" :bill="step(order).kind !== 'bill'" />
-      </section>
+      </Blk>
+      <Payments v-if="order.billing" :id="order.id" :billing="order.billing" :email="order.email ?? null"
+        :delivery="order.handover.method === 'delivery'" :repair="order.service === 'repair'" :now="now" />
     </div>
-    <div>
-      <section class="blk"><h3>Примерки</h3><Meetings :meetings="order.meetings" :statuses="titles.meetingStatuses" /></section>
-      <section class="blk handover">
-        <h3>Получение</h3>
-        <Handover :id="order.id" :receipt="order.handover" :admin="admin" :marks="busy"
-          :methods="titles.methods" :states="titles.handoverStates" :inbound-states="titles.inboundStates" />
-      </section>
-      <section v-if="order.notices" class="blk notices"><h3>Письма клиенту</h3><Notices :notices="order.notices" /></section>
-      <section v-if="order.crm" class="blk crm"><h3>RetailCRM</h3><Crm :id="order.id" :crm="order.crm" /></section>
-      <section class="blk story">
-        <h3>История</h3>
-        <ol class="hist">
-          <li v-for="(entry, index) in story(order, titles)" :key="index">
-            <time :datetime="entry.at">{{ entry.time }}</time>
-            <span>{{ entry.text }}<small>{{ entry.author }}</small></span>
-          </li>
-        </ol>
-      </section>
-    </div>
+  </div>
+  <div class="folds">
+    <Fold id="story" title="История" :hint="'последнее: ' + past[0]?.time">
+      <ol class="hist">
+        <li v-for="(entry, index) in past" :key="index">
+          <time :datetime="entry.at">{{ entry.time }}</time>
+          <span>{{ entry.text }}<small>{{ entry.author }}</small></span>
+        </li>
+      </ol>
+    </Fold>
+    <Fold v-if="order.notices" id="letters" title="Письма клиенту" :hint="order.notices.length ? 'всего ' + order.notices.length : 'ещё не было'" :alert="trouble('letters')">
+      <Notices :notices="order.notices" /></Fold>
+    <Fold v-if="order.crm" id="crm" title="RetailCRM" :hint="CRM_STATE[order.crm.state].toLowerCase()" :alert="trouble('crm')"><Crm :id="order.id" :crm="order.crm" /></Fold>
   </div>
 </template>

@@ -47,7 +47,7 @@ try {
     await page.getByLabel('Почта').fill(role + '@atelier.test')
     await page.getByLabel('Пароль').fill('demo-' + role)
     await page.getByText('Войти').click()
-    await page.getByRole('heading', { name: 'Очередь' }).waitFor()
+    await page.getByRole('heading', { name: 'Заказы' }).waitFor()
     const cookies = await page.context().cookies()
     assert(cookies.some(c => c.name === 'vovsuda_atelier_testing' && c.path === '/atelier'))
     assert(cookies.some(c => c.name === 'vovsuda_atelier_xsrf_testing' && c.path === '/atelier'))
@@ -143,9 +143,9 @@ try {
   const byId = async (page, id) => (await queue(page)).find(o => o.id === id)
   /** Карточка заказа по его адресу. */
   const open = async (page, title) => {
-    const { id, customer } = (await queue(page)).find(o => o.garment === title)
+    const { id } = (await queue(page)).find(o => o.garment === title)
     await page.goto(base + '/orders/' + id)
-    await page.getByRole('heading', { name: customer }).waitFor()
+    await page.getByRole('heading', { name: title, exact: true }).waitFor()
     return page.locator('.acard')
   }
   const tag = randomUUID().slice(0, 8)
@@ -181,7 +181,7 @@ try {
     'Почта клиента': payerMail, 'Заметки': 'Проверить рукав',
   })) await admin.getByLabel(field).fill(value)
   await admin.getByText('Создать заказ').click()
-  await admin.getByRole('heading', { name: 'Тест Примерова' }).waitFor()
+  await admin.getByRole('heading', { name: garment }).waitFor()
   const find = async () => (await queue(admin)).find(o => o.garment === garment)
   const initial = await find()
   assert.deepEqual([initial.billing.price, initial.billing.deposit, initial.billing.balance, initial.billing.staged],
@@ -206,11 +206,13 @@ try {
   await signIn(payer, payerMail)
   assert.equal((await find()).stage, 'sewing')
   const stagePath = '/orders/' + initial.id + '/stage'
+  /** Смена стадии в карточке: меню на стрелке нынешней стадии. */
   const moveTo = async (page, title, count) => {
-    await page.locator('.acard').getByRole('button', { name: title, exact: true }).click()
+    await page.locator('.acard .path').getByRole('button', { name: 'Стадия' }).click()
+    await page.getByRole('menuitem', { name: title }).click()
     await page.waitForFunction(n => document.querySelectorAll('.story li').length === n, count)
   }
-  await moveTo(admin, 'Финальная отделка', 2)
+  await moveTo(admin, 'Перевести в «Финальная отделка»', 2)
   for (const [data, expected] of [
     [{ from: 'finishing', to: 'sewing' }, 422], [{ from: 'sewing', to: 'fixes' }, 422],
     [{ from: 'finishing', to: 'issued' }, 422], [{ from: 'sewing', to: 'finishing' }, 302],
@@ -235,46 +237,54 @@ try {
   assert.equal(await post(admin, '/orders/' + plain.id + '/stage', { from: 'sewing', to: 'ready' }), 422)
   assert.equal(await post(admin, '/orders/' + plain.id + '/stage/undo', { change: 1 }), 422)
 
-  // Очередь: разделы, поиск, карточка по своему адресу, «Назад» и кнопка «Очередь». На телефоне список и карточка раздельно.
+  // Список на телефоне: фильтр по стадиям, поиск, карточка по своему адресу, «Назад» и кнопка «Заказы».
   await master.getByRole('button', { name: 'Обновить' }).click()
-  assert.equal(await master.getByRole('button', { name: /^Заявки/ }).count(), 0)
-  const row = (page, order) => page.locator('.queue').getByRole('link', { name: order.garment + ' · № ' + order.id })
+  const row = (page, order) => page.locator(`[data-card=order${order.id}]`)
+  const title = (page, order) => row(page, order).getByRole('link', { name: order.garment, exact: true })
+  const filter = async (page, name) => {
+    await page.locator('.pick-stage').click()
+    await page.getByRole('menuitemradio', { name }).click()
+  }
   await row(master, plain).waitFor()
-  assert.equal(await row(master, initial).count(), 0)
-  await master.getByRole('button', { name: /^Выдача/ }).click()
+  await master.locator('.pick-stage').click()
+  assert.deepEqual((await master.getByRole('menuitemradio').allTextContents()).map(text => text.replace(/\d+/, '').trim()),
+    ['Все стадии', 'В пошиве', 'Вносим правки', 'Финальная отделка', 'Готово к выдаче', 'Закрытые'])
+  await master.keyboard.press('Escape')
+  await filter(master, /^Готово к выдаче/)
   await row(master, initial).waitFor()
+  assert.equal(await row(master, plain).count(), 0)
   await master.getByLabel('Поиск').fill('нет такого заказа')
   await master.getByText('ничего нет').waitFor()
   await master.getByRole('button', { name: 'Сбросить поиск' }).click()
   await master.getByLabel('Поиск').fill(String(initial.id))
-  await row(master, initial).click()
+  await title(master, initial).click()
   const masterCard = master.locator('.acard')
-  await masterCard.getByRole('heading', { name: 'Тест Примерова' }).waitFor()
+  await masterCard.getByRole('heading', { name: garment }).waitFor()
   assert.equal(master.url(), base + '/orders/' + initial.id)
-  assert.equal(await master.locator('.queue').isVisible(), false)
+  assert.equal(await master.locator('.adm-body').isVisible(), false)
   await master.goBack()
   await row(master, initial).waitFor()
   assert.equal(await masterCard.isVisible(), false)
   await master.goForward()
-  await masterCard.getByRole('link', { name: 'Очередь' }).click()
+  await masterCard.getByRole('link', { name: 'Заказы' }).click()
   assert.equal(await master.getByLabel('Поиск').inputValue(), String(initial.id))
   await master.getByLabel('Поиск').fill('')
-  await row(master, initial).click()
+  await title(master, initial).click()
   assert.equal((await master.request.get(base + '/orders/999999')).status(), 404)
   for (const url of ['/orders/new', '/requests/1']) assert.equal((await master.request.get(base + url)).status(), 403)
   // Страницы ошибок оформлены и на русском; кнопка возвращает в свой раздел.
   for (const [url, title] of [['/orders/999999', 'Страница не найдена'], ['/staff', 'Этот раздел вам недоступен']]) {
     const page = await (await master.request.get(base + url)).text()
-    assert(page.includes('<h1>' + title + '</h1>') && page.includes('href="/atelier/orders">К очереди'))
+    assert(page.includes('<h1>' + title + '</h1>') && page.includes('href="/atelier/orders">К заказам'))
     assert(!/Not Found|Forbidden|другой почтой/.test(page))
   }
   await masterCard.getByText('Проверить рукав').waitFor()
-  assert.equal(await masterCard.locator('.acard-head .tag').textContent(), 'Готово к выдаче')
+  assert.match(await masterCard.locator('.path .now').textContent(), /Готово к выдаче/)
   await moveTo(master, 'Вернуть в «Вносим правки»', 5)
   await moveTo(master, 'Вернуть в «Финальная отделка»', 6)
-  await moveTo(master, 'Готово к выдаче', 7)
-  await moveTo(master, 'Вносим правки', 8)
-  assert.equal(await masterCard.locator('.acard-head .tag').textContent(), 'Вносим правки')
+  await moveTo(master, 'Перевести в «Готово к выдаче»', 7)
+  await moveTo(master, 'Перевести в «Вносим правки»', 8)
+  assert.match(await masterCard.locator('.path .now').textContent(), /Вносим правки/)
   assert.equal(await post(master, stagePath + '/undo', { change: staged.undo.id }), 302)
   const reworked = await find()
   assert.equal(reworked.stage, 'fixes')
@@ -298,16 +308,18 @@ try {
   await until(async () => (await meeting())?.status === 'proposed')
   for (const page of [master, admin]) assert.equal(await post(page, fitPath, { starts_at: '2031-05-03T10:00' }), 422)
   assert.equal(await post(admin, fitPath, { starts_at: '2031-05-01T15:00' }), 302)
-  await fit.getByRole('button', { name: 'Просит перенос' }).click()
+  await fit.getByRole('button', { name: 'Ещё действия с примеркой' }).click()
+  await admin.getByRole('menuitem', { name: 'Клиент просит перенос' }).click()
   await fit.getByLabel('Пожелание клиента').fill('Лучше в субботу утром')
   await fit.getByRole('button', { name: 'Записать запрос' }).click()
   await until(async () => (await meeting()).status === 'reschedule')
   let all = await queue(admin)
   assert.equal(all.find(o => o.id === plain.id).attention, 'reschedule')
   await admin.goto(base + '/orders')
-  await admin.getByRole('button', { name: /^В работе .*есть срочное/ }).click()
-  await row(admin, plain).getByText('Запрошен перенос').waitFor()
-  assert.match(await admin.locator('.qrow').first().getAttribute('class'), /flag/)
+  await filter(admin, /^В пошиве/)
+  await row(admin, plain).getByText('Просит перенос примерки').waitFor()
+  assert.match(await admin.locator('.bcard').first().getAttribute('class'), /urgent/)
+  await filter(admin, /^Все стадии/)
   assert(all.findIndex(o => o.id === plain.id) < all.findIndex(o => !o.attention))
   // Мастер назначает и переносит примерки наравне с администратором (#13).
   fit = await open(master, pattern)
@@ -376,10 +388,10 @@ try {
   for (const page of [master, admin]) assert.equal(await post(page, handPath, { mark: 'issue' }), 422)
   fit = await open(master, pattern)
   await fit.getByText('Ждём оплату. Изделие отдаём').waitFor()
-  assert.equal(await fit.getByRole('button', { name: 'Выдано', exact: true }).count(), 0)
+  assert.equal(await fit.getByRole('button', { name: 'Отметить выдачу клиенту' }).count(), 0)
   await settle(plain.id)
   fit = await open(master, pattern)
-  await fit.getByRole('button', { name: 'Выдано', exact: true }).click()
+  await fit.getByRole('button', { name: 'Отметить выдачу клиенту' }).click()
   await until(async () => (await byId(admin, plain.id)).handover.state === 'issued')
   fitted = await byId(admin, plain.id)
   assert.deepEqual([fitted.frozen, fitted.moves, fitted.undo, fitted.can_meet], [true, [], null, false])
@@ -440,10 +452,10 @@ try {
   await until(async () => (await billing(initial.id)).invoice === null)
   await settle(initial.id, '500')
   fit = await open(master, garment)
-  await fit.getByRole('button', { name: 'Передано в доставку' }).click()
+  await fit.getByRole('button', { name: 'Отметить передачу в доставку' }).click()
   await until(async () => (await byId(admin, initial.id)).handover.state === 'sent')
   assert.equal(await post(admin, repairPath + '/method', { method: 'pickup' }), 422)
-  await fit.getByRole('button', { name: 'Доставлено' }).click()
+  await fit.getByRole('button', { name: 'Отметить, что доставлено' }).click()
   await until(async () => (await byId(admin, initial.id)).handover.state === 'delivered')
   repair = await byId(admin, initial.id)
   assert.deepEqual(repair.handover.history.map(h => [h.field, h.to, h.revert]), [
@@ -471,6 +483,77 @@ try {
   assert.deepEqual((await cabinet(payer)).orders.find(o => o.id === plain.id).meetings.map(m => [m.status, m.n]),
     [['held', 1], ['noshow', null], ['held', 2]])
   assert.equal(await post(admin, '/orders/' + plain.id + '/email', { email: 'x-' + payerMail }), 302)
+
+  {
+    // Доска на компьютере: колонки, смена стадии с карточки меню и мышью, возврат, карточка поверх доски, клавиатура.
+    assert.equal(await post(admin, '/orders', { customer: 'Тест Досочкин', phone: '+70000000044', email: payerMail, garment: 'Доска ' + tag,
+      service: 'pattern', due: '2031-07-01', price: '1000', deposit: '500' }), 302)
+    const { id } = (await queue(admin)).find(o => o.garment === 'Доска ' + tag)
+    const desk = await browser.newPage({ viewport: { width: 1440, height: 760 }, storageState: await master.context().storageState() })
+    desk.setDefaultTimeout(6500)
+    desk.on('pageerror', console.error)
+    await desk.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort())
+    await desk.goto(base + '/orders')
+    assert.deepEqual((await desk.locator('.col h2').allTextContents()).map(text => text.replace(/\d+$/, '')),
+      ['В пошиве', 'Вносим правки', 'Финальная отделка', 'Готово к выдаче', 'Закрытые'])
+    await desk.getByLabel('Поиск').fill('Доска ' + tag)
+    const spot = title => desk.getByRole('region', { name: title }).locator(`[data-card=order${id}]`)
+    const stageOf = async () => (await byId(admin, id)).stage
+    // Меню с клавиатуры: только разрешённые переходы. После смены остаёмся на доске, ошибку можно сразу вернуть.
+    await spot('В пошиве').getByRole('button', { name: 'Стадия' }).focus()
+    await desk.keyboard.press('Enter')
+    assert.deepEqual(await desk.getByRole('menuitem').allTextContents(), ['Перевести в «Вносим правки»', 'Перевести в «Финальная отделка»'])
+    await desk.keyboard.press('ArrowDown')
+    await desk.keyboard.press('Enter')
+    await spot('Финальная отделка').waitFor()
+    assert.deepEqual([desk.url(), await stageOf()], [base + '/orders', 'finishing'])
+    await desk.getByText(`Доска ${tag}: «Финальная отделка»`).waitFor()
+    await desk.getByRole('button', { name: 'Вернуть', exact: true }).click()
+    await spot('В пошиве').waitFor()
+    assert.equal(await stageOf(), 'sewing')
+    // Мышью: в неразрешённую стадию и в «Закрытые» карточка не переезжает.
+    for (const [title, text] of [['Готово к выдаче', 'Сразу в эту стадию перевести нельзя'], ['Закрытые', 'Выдачу отмечают в карточке заказа']]) {
+      await spot('В пошиве').locator('.bc-title').dragTo(desk.getByRole('region', { name: title }).locator('.cards'))
+      await desk.getByText(text).waitFor()
+    }
+    assert.equal(await stageOf(), 'sewing')
+    await spot('В пошиве').locator('.bc-title').dragTo(desk.getByRole('region', { name: 'Вносим правки' }).locator('.cards'))
+    await spot('Вносим правки').waitFor()
+    assert.equal(await stageOf(), 'fixes')
+    // Перетащить назад — это возврат последнего перевода.
+    await spot('Вносим правки').locator('.bc-title').dragTo(desk.getByRole('region', { name: 'В пошиве' }).locator('.cards'))
+    await spot('В пошиве').waitFor()
+    assert.deepEqual((await byId(admin, id)).history.map(h => [h.to_stage, h.revert]),
+      [['sewing', false], ['finishing', false], ['sewing', true], ['fixes', false], ['sewing', true]])
+    // Карточка открывается поверх доски, Escape закрывает её и возвращает фокус. Набранное без вопроса не теряется.
+    await spot('В пошиве').getByRole('link', { name: 'Доска ' + tag }).press('Enter')
+    const sheet = desk.getByRole('dialog', { name: 'Доска ' + tag })
+    await sheet.waitFor()
+    assert.equal(desk.url(), base + '/orders/' + id)
+    assert(await desk.locator('.board').isVisible() && await desk.locator('.adm-body').evaluate(node => node.inert))
+    // Закрашенная кнопка на карточке одна.
+    assert.deepEqual(await sheet.locator('.btn:not(.ghost)').allTextContents(), ['Назначить примерку'])
+    await sheet.getByRole('button', { name: 'Назначить примерку' }).click()
+    await sheet.getByLabel('Время следующей примерки').fill('2031-06-01T12:00')
+    const asked = desk.waitForEvent('dialog')
+    const pressed = desk.keyboard.press('Escape')
+    await (await asked).dismiss()
+    await pressed
+    assert(await sheet.isVisible())
+    desk.once('dialog', dialog => dialog.accept())
+    await desk.keyboard.press('Escape')
+    await sheet.waitFor({ state: 'detached' })
+    assert.equal(desk.url(), base + '/orders')
+    assert.equal(await desk.evaluate(() => document.activeElement.textContent), 'Доска ' + tag)
+    for (const width of [1482, 1024, 768, 390, 360]) {
+      await desk.setViewportSize({ width, height: 760 })
+      for (const path of ['/orders', '/orders/' + id]) {
+        await desk.goto(base + path)
+        assert(await desk.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path + ', ширина ' + width)
+      }
+    }
+    await desk.context().close()
+  }
 
   // #7: заявка с формы гостем — файлы, UTM, согласия; дубли, спам, права на вложения, заказ из заявки.
   const guest = await browser.newPage({ viewport: { width: 360, height: 800 } })
@@ -617,10 +700,20 @@ try {
 
   // Заказ из заявки в интерфейсе администратора: поля переносятся, вложения видит мастер.
   await admin.goto(base + '/orders')
-  await admin.getByRole('button', { name: /^Заявки/ }).click()
-  await admin.getByRole('link', { name: wanted + ' · заявка № ' + requestId }).click()
+  await filter(admin, /^Заявки/)
+  // Закрыть и вернуть заявку можно, не открывая её.
+  const directCard = admin.locator(`[data-card=request${directRequest.id}]`)
+  await directCard.getByRole('button', { name: 'Новая заявка' }).click()
+  await admin.getByRole('menuitem', { name: 'Закрыть без заказа' }).click()
+  await directCard.waitFor({ state: 'detached' })
+  assert.equal(admin.url(), base + '/orders')
+  await admin.getByRole('button', { name: /^Закрытые заявки/ }).click()
+  await directCard.getByRole('button', { name: 'Закрытая заявка' }).click()
+  await admin.getByRole('menuitem', { name: 'Вернуть в новые' }).click()
+  await directCard.getByRole('button', { name: 'Новая заявка' }).waitFor()
+  await admin.locator(`[data-card=request${requestId}]`).getByRole('link', { name: wanted }).click()
   const requestCard = admin.locator('.acard')
-  await requestCard.getByRole('heading', { name: 'Вера Заявкина' }).waitFor()
+  await requestCard.getByRole('heading', { name: wanted }).waitFor()
   assert.equal(admin.url(), base + '/requests/' + requestId)
   await requestCard.getByRole('button', { name: 'Открыть эскиз.png' }).click()
   await admin.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click()
@@ -630,7 +723,7 @@ try {
     [wanted, '2031-06-01'])
   await admin.getByLabel('Стоимость').fill('5000')
   await admin.locator('form.create').getByRole('button', { name: 'Создать заказ' }).click()
-  await requestCard.getByRole('heading', { name: 'Вера Заявкина' }).waitFor()
+  await requestCard.locator('.path').waitFor()
   requests = await requestsOf()
   assert(!requests.some(r => r.id === requestId))
   const made = (await queue(master)).find(o => o.garment === wanted)
@@ -696,7 +789,7 @@ try {
     await page.getByLabel('Пароль, не короче 10 символов').fill(password)
     await page.getByLabel('Пароль ещё раз').fill(password)
     await page.getByRole('button', { name: button }).click()
-    await page.getByRole('heading', { name: 'Очередь' }).waitFor()
+    await page.getByRole('heading', { name: 'Заказы' }).waitFor()
   }
   const newcomer = 'master-' + randomUUID().slice(0, 8) + '@example.test'
   assert.equal((await master.request.get(base + '/staff', { headers: { 'X-Inertia': 'true' } })).status(), 403)
@@ -756,7 +849,7 @@ try {
   await other.getByLabel('Почта').fill(newcomer)
   await other.getByLabel('Пароль').fill('hire-pass-01')
   await other.getByText('Войти').click()
-  await other.locator('.acard').getByRole('heading', { name: 'Тест Примерова' }).waitFor()
+  await other.locator('.acard').getByRole('heading', { name: pattern }).waitFor()
   assert.equal(other.url(), base + '/orders/' + plain.id)
   await admin.reload()
   const hireCard = admin.locator('details', { has: admin.getByText(newcomer + '', { exact: true }) })
@@ -774,7 +867,7 @@ try {
   await other.getByLabel('Почта').fill(newcomer)
   await other.getByLabel('Пароль').fill('hire-pass-01')
   await other.getByText('Войти').click()
-  await other.getByRole('heading', { name: 'Очередь' }).waitFor()
+  await other.getByRole('heading', { name: 'Заказы' }).waitFor()
 
   // Ссылка для нового пароля: прежний пароль и сессии на других устройствах перестают действовать.
   assert.equal(await post(admin, `/staff/${hire.id}/link`, {}), 302)
@@ -1434,7 +1527,8 @@ try {
     assert.equal((await byId(admin, silent.id)).notices[0].error, 'Почта не указана')
     assert((await queue(master)).every(o => !('notices' in o) && !('no_telegram' in o)))
     await open(admin, order.garment)
-    await admin.locator('.acard .notices').getByText('Нужна доработка · отправлено', { exact: false }).waitFor()
+    await admin.locator('.acard .letters summary').click()
+    await admin.locator('.acard .letters').getByText('Нужна доработка · отправлено', { exact: false }).waitFor()
     assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
 
