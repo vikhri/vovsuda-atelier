@@ -22,6 +22,8 @@ class RequestController
     /** Версия текста согласия на обработку ПДн, сохраняется в заявке. Текст — в Apply.vue. */
     public const PD_VERSION = 'atelier-pd-2026-12-22';
     public const POLICY_URL = 'https://vovsuda.com/include/licenses_detail.php';
+    /** Только российский номер, в том виде, в каком его оформляет форма: resources/phone.ts. */
+    private const PHONE = '/^\+7 \d{3} \d{3}-\d{2}-\d{2}$/D';
     public const HEARD = [
         'instagram' => 'Instagram', 'telegram' => 'Telegram', 'site' => 'Сайт vovsuda.com',
         'store' => 'Шоурум VOVSUDA', 'friends' => 'Рекомендация', 'other' => 'Другое',
@@ -52,7 +54,7 @@ class RequestController
             'uuid' => 'required|uuid',
             'service' => ['required', 'string', Rule::in(array_keys(Workflow::SERVICES))],
             'customer' => 'required|string|max:120',
-            'phone' => ['required', 'string', 'regex:/^\+?[\d ()-]{7,24}$/D', 'regex:/^(?:\D*\d){7,15}\D*$/D'],
+            'phone' => ['required', 'string', 'regex:'.self::PHONE],
             // Почта обязательна: по ней клиентка входит в кабинет заказа.
             'email' => 'required|email|max:255',
             'garment' => 'required|string|max:150',
@@ -139,6 +141,7 @@ class RequestController
                 'date' => $row->desired_date ? substr($row->desired_date, 0, 10) : null, 'link' => (bool) $row->reference_url,
                 'files' => DB::table('order_request_files')->where('request_id', $id)->count(),
             ] : null,
+            'email' => $row?->email,
             'stand' => app()->environment('staging'),
         ]);
     }
