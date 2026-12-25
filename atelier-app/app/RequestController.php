@@ -16,10 +16,12 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Заявка с публичной формы: сохранение, подтверждение клиентке, вложения по правам,
- * закрытие и возврат заявки администратором. Заказ из заявки создаёт OrderController::store.
+ * согласование, заметки, закрытие и возврат заявки администратором. Заказ из заявки создаёт OrderController::store.
  */
 class RequestController
 {
+    /** Заявка без заказа: новая или на согласовании. Ещё бывает closed и accepted — заказ создан. */
+    public const OPEN = ['new', 'talk'];
     /** Версия текста согласия на обработку ПДн, сохраняется в заявке. Текст — в Apply.vue. */
     public const PD_VERSION = 'atelier-pd-2026-12-22';
     public const POLICY_URL = 'https://vovsuda.com/include/licenses_detail.php';
@@ -176,12 +178,12 @@ class RequestController
     }
 
     /**
-     * Заявки, которые видит в кабинете владелица почты: новые и недавно закрытые без заказа.
+     * Заявки, которые видит в кабинете владелица почты: новые, на согласовании и недавно закрытые без заказа.
      * Вместо принятой заявки показывается её заказ. По тем же заявкам пускает вход, см. ClientCodes::known.
      */
     public static function forClient(string $email): Builder
     {
-        return DB::table('order_requests')->where('email', $email)->where(fn ($q) => $q->where('status', 'new')
+        return DB::table('order_requests')->where('email', $email)->where(fn ($q) => $q->whereIn('status', self::OPEN)
             ->orWhere(fn ($q) => $q->where('status', 'closed')->where('handled_at', '>', now()->subDays(self::CLOSED_DAYS))));
     }
 
@@ -216,11 +218,11 @@ class RequestController
         ], $row->mime === 'application/pdf' ? 'attachment' : 'inline');
     }
 
-    /** Закрыть заявку без заказа (спам, отказ) или вернуть закрытую в новые. */
+    /** Взять заявку в согласование, закрыть без заказа (спам, отказ) или вернуть в новые. */
     public function status(Request $request, int $id)
     {
         abort_unless($request->user()->isAdmin(), 403);
-        $data = $request->validate(['from' => 'required|in:new,closed', 'to' => 'required|in:new,closed']);
+        $data = $request->validate(['from' => 'required|in:new,talk,closed', 'to' => 'required|in:new,talk,closed']);
         DB::transaction(function () use ($request, $id, $data) {
             $row = DB::table('order_requests')->lockForUpdate()->find($id);
             abort_unless($row, 404);
@@ -234,7 +236,18 @@ class RequestController
                 'status' => $data['to'], 'handled_by' => $request->user()->id, 'handled_at' => now(),
             ]);
         });
-        // С доски заявку закрывают, не открывая карточку.
+        // С доски заявку переводят, не открывая карточку.
         return redirect($request->boolean('board') ? '/atelier/orders' : '/atelier/requests/'.$id);
+    }
+
+    /** Заметки о разговоре и комментарий мастеру: при создании заказа переходят в него. */
+    public function notes(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        abort_unless(DB::table('order_requests')->where('id', $id)->exists(), 404);
+        DB::table('order_requests')->where('id', $id)->update(
+            // Пустая строка — комментарий стёрли: пожелания клиента в него больше не подставляем.
+            array_map(strval(...), OrderController::noteFields($request)));
+        return redirect('/atelier/requests/'.$id);
     }
 }

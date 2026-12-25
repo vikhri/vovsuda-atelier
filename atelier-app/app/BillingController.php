@@ -11,7 +11,10 @@ use Inertia\Inertia;
 /** Счета, цена и отмена заказа — администратор, оплата — клиентка. Правила — в Billing. */
 class BillingController
 {
-    /** Выставить следующий счёт. Сумму считает сервер, администратор вводит только цену доставки. */
+    /**
+     * Выставить следующий счёт вручную: прежний отозвали или нужна оплата доставки. Обычно счёт уходит сам, см. Orders::move.
+     * Сумму считает сервер, администратор вводит только цену доставки.
+     */
     public function invoice(Request $request, int $id)
     {
         abort_unless($request->user()->isAdmin(), 403);
@@ -52,16 +55,9 @@ class BillingController
                 Orders::reject('invoice', 'ЮKassa принимает платежи от 1 ₽');
             }
             if ($next['kind'] !== 'stage1') {
-                if ($order->delivery_price !== $total) {
-                    DB::table('orders')->where('id', $id)->update(['delivery_price' => $total]);
-                    CrmSync::totals($id);
-                }
+                Billing::setDelivery($order, $total);
             }
-            $invoice = DB::table('invoices')->insertGetId([
-                'order_id' => $id, 'kind' => $next['kind'], 'amount' => $next['amount'], 'delivery' => $next['delivery'],
-                'state' => 'open', 'created_by' => $request->user()->id, 'created_at' => now(),
-            ]);
-            Notices::invoice($id, $invoice);
+            Billing::issue($order, $next, $request->user()->id);
         });
         return redirect('/atelier/orders/'.$id);
     }

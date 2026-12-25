@@ -1,22 +1,24 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, nextTick, watch } from 'vue'
 import { Link, useForm } from '@inertiajs/vue3'
 import CardHead from './CardHead.vue'
+import DateField from './DateField.vue'
 import FieldError from './FieldError.vue'
+import { isDate } from './date'
 import type { OrderRequest } from './format'
 
 const props = defineProps<{ request: OrderRequest | null; services: Record<string, string> }>()
-/** Из заявки переносятся контакты, изделие, услуга, срок и пожелания, цену вносит администратор. */
+/** Из заявки переносятся контакты, изделие, услуга, срок и записи, цену вносит администратор. */
 const from = props.request
 const form = useForm({
   customer: from?.customer ?? '', phone: from?.phone ?? '', email: from?.email ?? '', garment: from?.garment ?? '',
-  service: from?.service ?? '', due: from?.desired_date?.slice(0, 10) ?? '', notes: from?.wishes ?? '', price: '', deposit: '',
+  service: from?.service ?? '', due: from?.desired_date?.slice(0, 10) ?? '', notes: from?.notes ?? from?.wishes ?? '', admin_notes: from?.admin_notes ?? '', price: '', deposit: '',
   no_telegram: from?.no_telegram ?? false, request_id: from?.id ?? null,
 })
-type Key = 'customer' | 'phone' | 'garment' | 'due' | 'price' | 'deposit'
+type Key = 'customer' | 'phone' | 'garment' | 'price' | 'deposit'
 /** Поля по блокам, как в карточке заказа. */
 const CLIENT: [Key, string, string][] = [['customer', 'Имя и фамилия', 'text'], ['phone', 'Телефон', 'tel']]
-const TASK: [Key, string, string][] = [['garment', 'Изделие', 'text'], ['due', 'Дата выдачи', 'date']]
+const TASK: [Key, string, string][] = [['garment', 'Изделие', 'text']]
 const pay = computed((): [Key, string, string][] => [['price', 'Стоимость, ₽', 'text'],
   ...(form.service === 'repair' ? [] : [['deposit', 'Первый этап, ₽', 'text'] as [Key, string, string]])])
 /** Первый этап — половина стоимости, пока администратор не задал его сам. */
@@ -27,7 +29,15 @@ const half = (price: string) => {
 watch(() => form.price, (now, before) => {
   if (form.deposit === '' || form.deposit === half(before)) form.deposit = half(now)
 })
-const save = () => form.transform(data => ({ ...data, deposit: data.service === 'repair' ? '0' : data.deposit })).post('/atelier/orders')
+async function save() {
+  form.clearErrors('due')
+  if (!isDate(form.due)) {
+    form.setError('due', 'Проверьте дату выдачи')
+    await nextTick()
+    return document.getElementById('o-due')?.focus()
+  }
+  form.transform(data => ({ ...data, deposit: data.service === 'repair' ? '0' : data.deposit })).post('/atelier/orders')
+}
 </script>
 
 <template>
@@ -52,9 +62,18 @@ const save = () => form.transform(data => ({ ...data, deposit: data.service === 
           :aria-invalid="!!form.errors[key]" :aria-describedby="'oe-' + key">
         <FieldError v-if="form.errors[key]" :id="'oe-' + key">Проверьте поле «{{ title }}»{{ /^[А-Я]/.test(form.errors[key]!) ? '. ' + form.errors[key] : '' }}</FieldError>
       </div>
+      <div class="field">
+        <label for="o-due">Дата выдачи</label>
+        <DateField id="o-due" v-model="form.due" :invalid="!!form.errors.due" describedby="oe-due" />
+        <FieldError v-if="form.errors.due" id="oe-due">Проверьте дату выдачи</FieldError>
+      </div>
       <div class="field wide">
-        <label for="o-notes">Заметки для мастера <span class="opt">— без сумм</span></label>
+        <label for="o-notes">Комментарий мастеру <span class="opt">— без сумм</span></label>
         <textarea id="o-notes" v-model="form.notes" class="textarea" rows="3" maxlength="2000"></textarea>
+      </div>
+      <div class="field wide">
+        <label for="o-admin-notes">Заметки по заказу <span class="opt">— мастер их не видит</span></label>
+        <textarea id="o-admin-notes" v-model="form.admin_notes" class="textarea" rows="3" maxlength="2000"></textarea>
       </div>
     </fieldset>
     <fieldset class="blk">
@@ -82,8 +101,8 @@ const save = () => form.transform(data => ({ ...data, deposit: data.service === 
           :aria-invalid="!!form.errors[key]" :aria-describedby="'oe-' + key">
         <FieldError v-if="form.errors[key]" :id="'oe-' + key">Проверьте поле «{{ title }}»{{ /^[А-Я]/.test(form.errors[key]!) ? '. ' + form.errors[key] : '' }}</FieldError>
       </div>
-      <p class="hint wide">{{ form.service === 'repair' ? 'Ремонт оплачивается целиком, когда вещь готова.'
-        : 'Первый этап оплачивается до начала работы, остальное — до выдачи. Обычно пополам.' }} Счёт выставите в карточке заказа.</p>
+      <p class="hint wide">{{ form.service === 'repair' ? 'Ремонт оплачивается целиком, когда клиент посмотрит готовую вещь.'
+        : 'Счёт на первый этап уйдёт клиенту сразу после создания заказа, остальное оплачивается перед выдачей. Обычно пополам.' }}</p>
     </fieldset>
     <div class="acts">
       <button class="btn" :class="{ loading: form.processing }" :disabled="form.processing">Создать заказ</button>

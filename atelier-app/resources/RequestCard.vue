@@ -6,12 +6,14 @@ import CardHead from './CardHead.vue'
 import Files from './Files.vue'
 import Fold from './Fold.vue'
 import Icon from './Icon.vue'
+import NotesForm from './NotesForm.vue'
 import Notices from './Notices.vue'
-import { closeRequest, moving } from './move'
+import { moveRequest, moving } from './move'
 import { changedAt, day, tel, type OrderRequest } from './format'
 
 const props = defineProps<{ request: OrderRequest; services: Record<string, string>; heard: Record<string, string> }>()
-const fresh = computed(() => props.request.status === 'new')
+const open = computed(() => props.request.status !== 'closed')
+const TITLE = { new: 'Новая заявка: позвоните клиенту', talk: 'Согласование: договоритесь о деталях, сроке и цене', closed: 'Заявка закрыта без заказа' }
 const failed = computed(() => props.request.notices.some(n => n.state === 'failed'))
 const source = () => [props.request.heard_from ? props.heard[props.request.heard_from] : '',
   ...Object.entries(props.request.utm).map(([key, value]) => `utm_${key}=${value}`)].filter(Boolean).join(' · ')
@@ -23,30 +25,36 @@ const source = () => [props.request.heard_from ? props.heard[props.request.heard
   <div v-if="failed" class="wrongs">
     <p class="notice alert"><Icon name="alert" />Письмо не отправлено</p>
   </div>
-  <Blk id="stage" :now="fresh">
+  <Blk id="stage" :now="open">
     <div class="nowbox">
       <div>
-        <p class="nowbox-title">{{ fresh ? 'Новая заявка: позвоните и согласуйте заказ' : 'Заявка закрыта без заказа' }}</p>
+        <p class="nowbox-title">{{ TITLE[request.status] }}</p>
         <p class="nowbox-meta">Получена {{ changedAt(request.created_at) }}</p>
       </div>
       <div class="acts">
-        <template v-if="fresh">
-          <Link class="btn" :href="'/atelier/orders/new?request=' + request.id" preserve-state preserve-scroll>Создать заказ</Link>
-          <button type="button" class="btn ghost" :disabled="!!moving" @click="closeRequest(request, 'closed')">Закрыть без заказа</button>
+        <button v-if="request.status === 'new'" type="button" class="btn" :disabled="!!moving" @click="moveRequest(request, 'talk')">Взять в согласование</button>
+        <template v-if="open">
+          <Link class="btn" :class="{ ghost: request.status === 'new' }" :href="'/atelier/orders/new?request=' + request.id" preserve-state preserve-scroll>Создать заказ</Link>
+          <button type="button" class="btn ghost" :disabled="!!moving" @click="moveRequest(request, 'closed')">Закрыть без заказа</button>
         </template>
-        <button v-else type="button" class="btn ghost" :disabled="!!moving" @click="closeRequest(request, 'new')">Вернуть в новые</button>
+        <button v-if="request.status !== 'new'" type="button" class="btn ghost" :disabled="!!moving" @click="moveRequest(request, 'new')">Вернуть в заявки</button>
       </div>
     </div>
   </Blk>
   <div class="grid2">
     <Blk id="task">
       <dl class="kv"><dt>Услуга</dt><dd>{{ services[request.service] ?? request.service }}</dd></dl>
-      <h4>Пожелания</h4>
+      <h4>Пожелания клиента</h4>
       <p :class="request.wishes ? 'pre note' : 'muted'">{{ request.wishes || 'Без пожеланий.' }}</p>
       <template v-if="request.reference_url || request.files.length">
         <h4>Пример и файлы</h4>
         <p v-if="request.reference_url"><a :href="request.reference_url" target="_blank" rel="noopener noreferrer nofollow">{{ request.reference_url }}</a></p>
         <Files :files="request.files" />
+      </template>
+      <template v-if="open">
+        <h4>Записи к заказу</h4>
+        <p class="hint">Перейдут в заказ, когда вы его создадите. Клиент их не видит.</p>
+        <NotesForm :url="'/atelier/requests/' + request.id + '/notes'" :notes="request.notes ?? request.wishes" :admin-notes="request.admin_notes" />
       </template>
     </Blk>
     <Blk id="client">

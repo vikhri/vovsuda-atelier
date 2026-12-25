@@ -46,7 +46,7 @@ final class Orders
     /** Изделие готово к выдаче. Вещь по отменённому заказу отдаём в любой стадии. Оплату проверяет Billing::settled. */
     public static function ready(object $order, iterable $meetings): bool
     {
-        return $order->cancelled_at !== null || ($order->stage === 'ready' && !self::pending($meetings));
+        return $order->cancelled_at !== null || (in_array($order->stage, ['ready', 'payment'], true) && !self::pending($meetings));
     }
 
     public static function meetings(int $id): iterable
@@ -54,14 +54,41 @@ final class Orders
         return DB::table('order_meetings')->where('order_id', $id)->orderBy('id')->get();
     }
 
-    /** Смена стадии с записью в историю. Проверки перехода — на вызывающей стороне. */
-    public static function moveStage(object $order, string $to, int $by, ?int $reverts = null): void
+    /**
+     * Перевод сотрудником вместе с тем, что при нём происходит само: из «Ожидает финальной оплаты» неоплаченный счёт
+     * отзывается, в стадиях оплаты счёт уходит. Права и разрешённые переводы проверяет вызывающая сторона.
+     *
+     * @param string $field поле формы для ошибки
+     */
+    public static function move(object $order, string $to, int $by, string $field = 'to'): void
+    {
+        if ($order->stage === 'payment' || $to === 'payment') {
+            // Начатый платёж отменить нельзя. Счёт первого этапа, если он ещё открыт, войдёт в последний.
+            Billing::ensureIdle($order->id, $field);
+            Billing::revoke($order->id);
+        }
+        self::moveStage($order, $to, $by);
+        Billing::auto($order, $by);
+    }
+
+    /** Предоплата получена: заказ сам встаёт в работу. Начатый без неё остаётся в своей стадии. */
+    public static function prepaid(int $id): void
+    {
+        $order = self::lock($id);
+        if ($order->stage === 'prepay' && !self::closed($order) && !Billing::unprepaid($order, Billing::paid($id))) {
+            self::moveStage($order, 'work', null);
+        }
+    }
+
+    /** Смена стадии с записью в историю. Без сотрудника ($by = null) её сменила программа. */
+    private static function moveStage(object $order, string $to, ?int $by): void
     {
         DB::table('orders')->where('id', $order->id)->update(['stage' => $to]);
         $change = DB::table('order_stage_changes')->insertGetId([
             'order_id' => $order->id, 'from_stage' => $order->stage, 'to_stage' => $to,
-            'reverts_id' => $reverts, 'created_by' => $by, 'created_at' => now(),
+            'created_by' => $by, 'created_at' => now(),
         ]);
+        $order->stage = $to;
         CrmSync::status($order->id, 'stage:'.$change, $to);
         Notices::status($order->id);
     }

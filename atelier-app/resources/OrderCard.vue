@@ -9,6 +9,7 @@ import Fold from './Fold.vue'
 import Handover from './Handover.vue'
 import Icon from './Icon.vue'
 import Meetings from './Meetings.vue'
+import NotesForm from './NotesForm.vue'
 import Notices from './Notices.vue'
 import Payments from './Payments.vue'
 import StageBlock from './StageBlock.vue'
@@ -31,13 +32,17 @@ const trouble = (block: string) => wrong.value.some(p => p.block === block)
   <div v-if="wrong.length" class="wrongs">
     <p v-for="item in wrong" :key="item.text" class="notice alert"><Icon name="alert" />{{ item.text }}</p>
   </div>
+  <p v-if="order.unprepaid" class="notice"><Icon name="ruble" />Предоплата не получена</p>
   <StageBlock :order="order" :titles="titles" :now="now" />
   <div class="grid2">
     <div class="stack">
       <Blk id="task">
         <dl class="kv"><dt>Услуга</dt><dd>{{ titles.services[order.service] ?? order.service }}</dd></dl>
-        <h4>Заметки</h4>
-        <p :class="order.notes ? 'pre note' : 'muted'">{{ order.notes || 'Рабочих заметок нет.' }}</p>
+        <NotesForm v-if="admin" :url="'/atelier/orders/' + order.id + '/notes'" :notes="order.notes" :admin-notes="order.admin_notes ?? null" />
+        <template v-else>
+          <h4>Комментарий мастеру</h4>
+          <p :class="order.notes ? 'pre note' : 'muted'">{{ order.notes || 'Комментария нет.' }}</p>
+        </template>
         <template v-if="order.reference || order.attachments.length">
           <h4>Из заявки</h4>
           <p v-if="order.reference"><a :href="order.reference" target="_blank" rel="noopener noreferrer nofollow">{{ order.reference }}</a></p>

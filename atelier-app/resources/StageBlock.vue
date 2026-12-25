@@ -6,6 +6,7 @@ import FieldError from './FieldError.vue'
 import Icon from './Icon.vue'
 import Menu from './Menu.vue'
 import StageSelect from './StageSelect.vue'
+import { changeStage, moving } from './move'
 import { changedAt, type Order, type Titles } from './format'
 import type { Step } from './step'
 
@@ -46,6 +47,8 @@ async function ask() {
         <p v-if="now.meta" class="nowbox-meta">{{ now.meta }}</p>
         <p v-if="order.billing?.cancel" class="nowbox-meta">Отменён {{ changedAt(order.billing.cancel.created_at) }}. Причина: {{ order.billing.cancel.reason }}</p>
       </div>
+      <button v-if="now.main === 'charge'" type="button" class="btn" :disabled="!!moving" @click="changeStage(order, 'payment', titles)">
+        {{ order.handover.method === 'delivery' ? 'Выставить счёт с доставкой' : 'Клиент всё проверил, выставить счёт' }}</button>
       <button v-if="order.billing?.can_restore" type="button" class="btn ghost sm" :disabled="act.processing"
         @click="act.post(url('restore'), { preserveScroll: true })">Вернуть заказ в работу</button>
       <FieldError v-if="act.hasErrors">{{ Object.values(act.errors)[0] }}</FieldError>

@@ -17,6 +17,7 @@ defineProps<{ card: Card; titles: Titles; open: boolean }>()
     <p class="bc-line"><span class="bc-who">{{ card.who }}<span class="bc-no">{{ card.no }}</span></span>
       <span v-if="card.due" class="bc-due" :class="card.tone">{{ card.due }}</span></p>
     <p v-if="card.status" class="bc-status" :class="{ alert: card.status.alert }"><Icon :name="card.status.icon" small />{{ card.status.text }}</p>
+    <p v-if="card.unprepaid" class="bc-status soon"><Icon name="ruble" small />Предоплата не получена</p>
     <StageSelect v-if="card.order" :order="card.order" :titles="titles" />
     <RequestMenu v-else-if="card.request" :request="card.request" />
   </article>

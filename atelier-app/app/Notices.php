@@ -45,9 +45,10 @@ final class Notices
         self::add('request:'.$id, null, $id);
     }
 
-    public static function order(int $id): void
+    /** @param bool $billed первый счёт уйдёт в этом же письме: пауза, чтобы успеть его отозвать */
+    public static function order(int $id, bool $billed): void
     {
-        self::add('order:'.$id, $id);
+        self::add('order:'.$id, $id, null, $billed ? self::INVOICE_DELAY : 0);
     }
 
     /** Сменилась стадия, отметка выдачи или входящей вещи. */
@@ -65,6 +66,9 @@ final class Notices
     /** Выставлен счёт. Отозванный или оплаченный до отправки письма не даёт. */
     public static function invoice(int $order, int $invoice): void
     {
+        if (DB::table('notices')->where('key', 'order:'.$order)->where('state', 'pending')->exists()) {
+            return; // О счёте скажет письмо о заказе, оно ещё не ушло.
+        }
         self::add('invoice:'.$invoice, $order, null, self::INVOICE_DELAY);
     }
 
@@ -217,10 +221,17 @@ final class Notices
                 $text = $topic;
                 break;
             case 'status':
-                $value = ClientController::status($order);
+                // Письма различают только «готово» и «ещё в работе». Об оплате и примерках пишут другие поводы.
+                $value = match ($now = ClientController::status($order)) {
+                    'prepay', 'fitting' => 'work',
+                    'payment', 'paid', 'packing' => 'ready',
+                    default => $now,
+                };
                 $last = $past()->first();
                 $text = match (true) {
                     $last?->value === $value => null,
+                    // Клиент уже смотрит изделие или платит: звать забрать поздно.
+                    $value === 'ready' && $now !== 'ready' => null,
                     $value === 'ready' && in_array($last?->value, [null, 'waiting', 'work'], true) => 'ready',
                     $value === 'sent' && $last?->value !== 'delivered' => 'sent',
                     // О доработке пишем, только если последним клиентка получила письмо о готовности.
@@ -285,7 +296,9 @@ final class Notices
 
         return ['to' => $allowed, 'mail' => match ($text) {
             'request' => NoticeTexts::request((int) $id),
-            'order', 'ready', 'unready', 'sent' => NoticeTexts::{$text}($order),
+            'order' => NoticeTexts::order($order, Billing::open($order->id)),
+            'ready' => NoticeTexts::ready($order, Billing::balance($order, Billing::paid($order->id))),
+            'unready', 'sent' => NoticeTexts::{$text}($order),
             'invoice' => NoticeTexts::invoice($order, $invoice),
             'refund' => NoticeTexts::refund($order, (int) $value, $told, Refunds::decision($order->id)),
             'reschedule' => NoticeTexts::reschedule($order, $meeting, $wish),
