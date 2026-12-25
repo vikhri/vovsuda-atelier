@@ -18,10 +18,6 @@ const routes = [
   ['custom', 'Своя идея', 'По эскизу, фото или ссылке'],
   ['repair', 'Подгонка и ремонт', 'Любой вещи из вашего гардероба'],
 ] as const
-const care = [
-  ['Заявка', 'с сайта'], ['Консультация', 'мерки и ткань'], ['Заказ', 'цена и дата выдачи'],
-  ['Примерки', 'столько, сколько нужно'], ['Отделка', 'и выдача'],
-] as const
 const path = [
   ['Заявка', 'Изделие, желаемая дата, пожелания и референсы.'],
   ['Консультация', 'Уточняем задачу, снимаем мерки, выбираем ткань.'],
@@ -56,10 +52,6 @@ const path = [
           </div>
         </div>
       </div>
-      <aside class="care" aria-label="Путь изделия">
-        <div class="care-key">Путь изделия</div>
-        <ol><li v-for="[title, note] in care" :key="title"><b>{{ title }}</b>{{ note }}</li></ol>
-      </aside>
     </section>
 
     <section class="section" aria-labelledby="start-title"><div class="wrap">

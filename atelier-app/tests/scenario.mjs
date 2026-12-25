@@ -490,6 +490,13 @@ try {
   assert.equal(await guest.locator('form, input').count(), 0)
   assert.equal(await guest.getByText(/Поиск|Подписаться|Заказать звонок/).count(), 0)
   assert.equal(await guest.getByRole('link', { name: 'Мои заказы' }).getAttribute('href'), '/atelier/kabinet')
+  // Ноутбук: кнопки видны без прокрутки, первый экран не наезжает на отступ следующего блока.
+  const phone = guest.viewportSize()
+  await guest.setViewportSize({ width: 1366, height: 641 })
+  const [actions, panel, start] = await Promise.all(['.hero-actions', '.hero-label', '#start-title'].map(selector => guest.locator(selector).first().boundingBox()))
+  assert(actions.y + actions.height <= 641, 'Кнопки главной ниже первого экрана')
+  assert(start.y - panel.y - panel.height >= 90, 'Первый экран наезжает на «С чего начать»')
+  await guest.setViewportSize(phone)
   await guest.getByRole('button', { name: 'Меню' }).click()
   const side = guest.getByRole('dialog', { name: 'Меню сайта' })
   await side.getByText('Покупателям').click()
