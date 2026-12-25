@@ -250,6 +250,7 @@ summary .tag { justify-self:end }
 .thumbs button { position:absolute; top:4px; right:4px; width:32px; height:32px; display:grid; place-items:center; background:#fff; border:1px solid var(--line); cursor:pointer; padding:0; color:inherit }
 .req-done { display:grid; gap:var(--s5); margin-top:var(--s7); max-width:56ch }
 .req-done p { color:var(--ink-2); font-size:17px }
+.req-done b { color:var(--ink); font-weight:500; overflow-wrap:anywhere }
 }
 
 /* Кабинет клиента */
