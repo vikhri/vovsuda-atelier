@@ -63,7 +63,7 @@ class RequestController
             'customer' => 'required|string|max:120',
             'phone' => ['required', 'string', 'regex:'.self::PHONE],
             // Почта обязательна: по ней клиентка входит в кабинет заказа. Вошедшему форма показывает почту кабинета (account),
-            // и заявка идёт на неё: почту и ответ про Telegram из формы тогда не берём.
+            // и заявка идёт на неё: почту и отметку про Telegram из формы тогда не берём, а новый ник берём.
             'account' => 'nullable|string|max:255',
             'email' => 'exclude_with:account|required|email|max:255',
             'garment' => 'required|string|max:150',
@@ -74,6 +74,7 @@ class RequestController
             'consent_pd' => 'accepted',
             'consent_marketing' => 'boolean',
             'no_telegram' => 'exclude_with:account|boolean',
+            'telegram' => Telegram::RULES,
             'files' => 'nullable|array|max:'.self::MAX_FILES,
             // Тип проверяется и по расширению, и по содержимому файла.
             'files.*' => ['file', 'max:'.self::MAX_KB, 'mimes:jpg,jpeg,png,webp,pdf',
@@ -99,11 +100,13 @@ class RequestController
             Orders::reject('account', 'Вход в кабинет изменился, проверьте почту и отправьте заявку ещё раз');
         }
         $email = $account ?? ClientCodes::normalize($data['email']);
-        $noTelegram = $account !== null ? self::noTelegram($account) : $data['no_telegram'] ?? false;
+        $nick = Telegram::nick($data['telegram'] ?? null);
+        // Вошедший указал ник — значит, писать можно, что бы ни было отмечено раньше.
+        $noTelegram = $account !== null ? $nick === null && self::noTelegram($account) : $data['no_telegram'] ?? false;
 
         $stored = [];
         try {
-            $id = DB::transaction(function () use ($request, $data, $email, $noTelegram, &$stored) {
+            $id = DB::transaction(function () use ($request, $data, $email, $noTelegram, $nick, &$stored) {
                 $id = DB::table('order_requests')->insertGetId([
                     'uuid' => $data['uuid'], 'customer' => $data['customer'], 'phone' => $data['phone'],
                     'email' => $email, 'service' => $data['service'], 'garment' => $data['garment'],
@@ -111,7 +114,7 @@ class RequestController
                     'reference_url' => $data['reference_url'] ?? null, 'heard_from' => $data['heard_from'] ?? null,
                     'consent_pd_at' => now(), 'consent_pd_version' => self::PD_VERSION,
                     'consent_marketing_at' => ($data['consent_marketing'] ?? false) ? now() : null,
-                    'no_telegram' => $noTelegram,
+                    'no_telegram' => $noTelegram, 'telegram' => $nick,
                     'status' => 'new', 'created_at' => now(),
                 ] + array_map(fn ($key) => $data[$key] ?? null, array_combine(self::UTM, self::UTM)));
                 foreach ($request->file('files', []) as $file) {

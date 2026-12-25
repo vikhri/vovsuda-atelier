@@ -144,6 +144,8 @@ export type Order = {
   email?: string | null
   admin_notes?: string | null
   no_telegram?: boolean
+  /** Ник без @. */
+  telegram?: string | null
   notices?: Notice[]
   email_history?: { from: string | null; to: string | null; author: string; created_at: string }[]
 }
@@ -184,6 +186,7 @@ export type OrderRequest = {
   consent_pd_version: string
   consent_marketing_at: string | null
   no_telegram: boolean
+  telegram: string | null
   notices: Notice[]
   files: Attachment[]
 }

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import Blk from './Blk.vue'
 import CardHead from './CardHead.vue'
 import ClientEmail from './ClientEmail.vue'
+import ClientTelegram from './ClientTelegram.vue'
 import Crm from './Crm.vue'
 import Files from './Files.vue'
 import Fold from './Fold.vue'
@@ -59,7 +60,7 @@ const trouble = (block: string) => wrong.value.some(p => p.block === block)
           <dt>Телефон</dt><dd><a :href="tel(order.phone)">{{ order.phone }}</a></dd>
           <template v-if="admin">
             <ClientEmail :id="order.id" :email="order.email ?? null" :need="now.main === 'email'" />
-            <dt>Telegram</dt><dd>{{ order.no_telegram ? 'нет или неудобно' : 'можно писать' }}</dd>
+            <ClientTelegram :id="order.id" :nick="order.telegram ?? null" :none="!!order.no_telegram" />
           </template>
         </dl>
       </Blk>

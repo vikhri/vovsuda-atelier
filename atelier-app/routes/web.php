@@ -73,6 +73,7 @@ Route::prefix('atelier')->group(function () {
         Route::get('requests/{id}', [OrderController::class, 'request'])->whereNumber('id');
         Route::post('orders', [OrderController::class, 'store']);
         Route::post('orders/{id}/email', [OrderController::class, 'email'])->whereNumber('id');
+        Route::post('orders/{id}/telegram', [OrderController::class, 'telegram'])->whereNumber('id');
         Route::post('orders/{id}/notes', [OrderController::class, 'notes'])->whereNumber('id');
         Route::post('orders/{id}/invoices', [BillingController::class, 'invoice'])->whereNumber('id');
         Route::post('orders/{id}/invoices/{invoice}/revoke', [BillingController::class, 'revoke'])->whereNumber(['id', 'invoice']);

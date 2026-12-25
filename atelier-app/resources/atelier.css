@@ -41,7 +41,7 @@ input[type=radio],input[type=checkbox] { accent-color:var(--taupe); width:18px; 
 .link { background:none; border:0; padding:12px 0; cursor:pointer; font:inherit; text-align:left; color:inherit; text-decoration:underline; text-underline-offset:.22em; text-decoration-thickness:1px }
 .link:hover { text-decoration-thickness:2px }
 .link:disabled { color:var(--ink-3); text-decoration:none; cursor:default }
-.input[readonly] { background:var(--field); color:var(--ink-2) }
+.input:is([readonly],:disabled) { background:var(--field); color:var(--ink-2) }
 progress { width:100%; accent-color:var(--taupe) }
 .trap { position:absolute; left:-10000px; width:1px; height:1px; overflow:hidden }
 }

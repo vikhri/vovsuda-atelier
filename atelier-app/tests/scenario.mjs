@@ -814,7 +814,15 @@ try {
   await guest.getByRole('button', { name: 'Убрать лишнее.png' }).click()
   assert.equal(await guest.locator('.thumbs li').count(), 2)
   await guest.getByLabel('Откуда вы о нас узнали').selectOption('telegram')
+  // #69: ник необязателен, ошибка видна до отправки. С отметкой «нет Telegram» он не нужен и не сохраняется.
+  const nick = guest.getByLabel('Ник в Telegram')
+  await nick.fill('нет')
+  await guest.getByRole('button', { name: 'Отправить заявку' }).click()
+  await guest.getByText('Ник начинается с латинской буквы').waitFor()
+  assert.equal(await guest.evaluate(() => document.activeElement.id), 'telegram')
   await guest.getByText('У меня нет Telegram').click()
+  await guest.getByText('Ник начинается с латинской буквы').waitFor({ state: 'hidden' })
+  assert(await nick.isDisabled())
   await guest.getByText('Даю согласие на обработку').click()
   assert(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await guest.waitForTimeout(3100)
@@ -844,7 +852,7 @@ try {
     return [response.status(), multipart.uuid]
   }
   const direct = 'Прямая заявка ' + randomUUID().slice(0, 8), directMail = 'pryamaya-' + tag + '@example.test'
-  const [created, key] = await apply({ garment: direct, email: directMail })
+  const [created, key] = await apply({ garment: direct, email: directMail, telegram: 'https://t.me/Pryamaya_1?text=hi' })
   assert.equal(created, 302)
   assert.equal((await apply({ garment: direct }, [], false, key))[0], 302)
   const fake = { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('<?php echo 1;') }
@@ -857,6 +865,7 @@ try {
   // Почта кабинета без входа не принимается.
   assert.equal((await apply({ garment: direct + ' без входа', account: directMail }))[0], 422)
   for (const phone of ['+375 29 000-00-07', '+7 000 000-00-0', '80000000007']) assert.equal((await apply({ garment: direct + ' телефон', phone }, [], false))[0], 422)
+  for (const telegram of ['nik', '1nickname', 'ник_клиента', 'a'.repeat(33), 'https://example.test/nickname']) assert.equal((await apply({ garment: direct + ' ник', telegram }, [], false))[0], 422)
   assert.equal((await apply({ garment: direct + ' ловушка', website: 'https://spam.test' }, [], false))[0], 302)
   assert.equal((await apply({ garment: direct + ' быстро' }, [], false))[0], 302)
 
@@ -875,7 +884,7 @@ try {
   const newestFirst = requests.filter(r => r.status === 'new').map(r => r.id)
   assert(directRequest.id > requestId && newestFirst.length > 1)
   assert.deepEqual(newestFirst, [...newestFirst].sort((a, b) => b - a))
-  assert.deepEqual([sent.no_telegram, directRequest.no_telegram], [true, false])
+  assert.deepEqual([sent.no_telegram, sent.telegram, directRequest.no_telegram, directRequest.telegram], [true, null, false, 'Pryamaya_1'])
 
   // #61: заявка сразу видна в кабинете, вход — по почте из неё. Только своя и без контактов, пожеланий, файлов и цены.
   const vera = await fresh()
@@ -1038,6 +1047,34 @@ try {
   await vera.context().close()
   assert.equal(await post(admin, '/orders', { customer: 'Т', phone: '+70000000000', garment: 'Дубль', service: 'repair',
     due: '2031-06-01', price: '1', deposit: '0', request_id: requestId }), 422)
+  // #69: ник — ссылка на переписку в заявке и в заказе, в заказе его исправляют. Мастер его не получает.
+  await admin.goto(base + '/requests/' + directRequest.id)
+  const nickLink = name => requestCard.getByRole('link', { name: '@' + name, exact: true })
+  assert.deepEqual([await nickLink('Pryamaya_1').getAttribute('href'), await nickLink('Pryamaya_1').getAttribute('target')], ['https://t.me/Pryamaya_1', '_blank'])
+  await requestCard.getByRole('link', { name: 'Создать заказ' }).click()
+  assert.equal(await admin.getByLabel('Ник в Telegram').inputValue(), 'Pryamaya_1')
+  await admin.getByLabel('Стоимость').fill('1000')
+  await admin.getByLabel('Дата выдачи').fill('01.06.2031')
+  await admin.locator('form.create').getByRole('button', { name: 'Создать заказ' }).click()
+  await requestCard.locator('select.stage').waitFor()
+  await nickLink('Pryamaya_1').waitFor()
+  const nicked = (await queue(admin)).find(o => o.garment === direct)
+  assert.deepEqual([nicked.telegram, nicked.no_telegram], ['Pryamaya_1', false])
+  const nickRow = requestCard.locator('dt', { hasText: 'Telegram' }).locator('+ dd')
+  await nickRow.getByRole('button', { name: 'изменить' }).click()
+  await admin.getByLabel('Ник в Telegram').fill('ник')
+  await admin.locator('#telegram-edit').getByRole('button', { name: 'Сохранить' }).click()
+  await requestCard.getByText('Ник начинается с латинской буквы').waitFor()
+  await admin.getByLabel('Ник в Telegram').fill('@ispravlen_1')
+  await admin.locator('#telegram-edit').getByRole('button', { name: 'Сохранить' }).click()
+  await nickLink('ispravlen_1').waitFor()
+  assert.equal((await byId(admin, nicked.id)).telegram, 'ispravlen_1')
+  const masterSees = await (await master.request.get(base + '/orders/' + nicked.id)).text()
+  // Кириллица в HTML экранирована, поэтому заказ ищем по метке латиницей.
+  assert(masterSees.includes(direct.slice(-8)) && !/ispravlen_1|Pryamaya_1|telegram/i.test(masterSees))
+  assert.equal(await post(master, '/orders/' + nicked.id + '/telegram', { telegram: 'master_nick' }), 403)
+  assert.equal(await post(admin, '/orders/' + nicked.id + '/telegram', { telegram: '' }), 302)
+  assert.deepEqual([(await byId(admin, nicked.id)).telegram, (await byId(admin, nicked.id)).no_telegram], [null, false])
   await guest.close()
   assert(!/admin_notes|Ждёт расчёт/.test(await (await master.request.get(base + '/orders')).text()))
   // Письмо о заявке — без имени и изделия.
@@ -1590,7 +1627,7 @@ try {
   // #63: вошедшего клиента форма не спрашивает о почте и Telegram.
   const [regular, secondMail, anotherMail] = ['svoya', 'vtoraya', 'drugaya-pochta'].map(name => name + '-' + tag + '@example.test')
   for (const [email, no_telegram] of [[regular, true], [secondMail, false]]) assert.equal(await post(admin, '/orders', {
-    customer: 'Клиент Вошедший', phone: '+70000000012', email, garment: 'Прошлый заказ ' + tag, service: 'repair', due: '2031-07-01', price: '1000', deposit: '0', no_telegram }), 302)
+    customer: 'Клиент Вошедший', phone: '+70000000012', email, garment: 'Прошлый заказ ' + tag, service: 'repair', due: '2031-07-01', price: '1000', deposit: '0', no_telegram, telegram: 'proshly_nik' }), 302)
   const [inside, second] = [await fresh(), await fresh()]
   await Promise.all([signIn(inside, regular), signIn(second, secondMail)])
   const requestOf = async garment => (await (await admin.request.get(base + '/orders', { headers: { 'X-Inertia': 'true' } })).json()).props.requests.find(r => r.garment === garment)
@@ -1614,6 +1651,10 @@ try {
   await inside.getByText('Заявка оформится на почту').waitFor()
   await inside.getByText(regular, { exact: true }).waitFor()
   assert.deepEqual([await emailField.count(), await inside.getByText('У меня нет Telegram').count()], [0, 0])
+  // Ник спрашиваем, прежний не подставляем. С отметкой «нет Telegram» заказ его не сохранил.
+  assert.equal(await inside.getByLabel('Ник в Telegram').inputValue(), '')
+  assert(!(await (await second.request.get(base + '/zayavka')).text()).includes('proshly_nik'))
+  assert.deepEqual((await queue(admin)).filter(o => o.garment === 'Прошлый заказ ' + tag).map(o => o.telegram).sort(), [null, 'proshly_nik'].sort())
   // Имя и телефон из прошлых заявок не подставляются, согласие не отмечено.
   assert.deepEqual([await inside.getByLabel('Имя и фамилия').inputValue(), await inside.getByLabel('Телефон').inputValue(), await inside.getByLabel(/Даю согласие/).isChecked()], ['', '', false])
   assert(!/Клиент Вошедший|000-00-12|\+7000/.test(await (await inside.request.get(base + '/zayavka')).text()))
@@ -1648,6 +1689,9 @@ try {
   }
   assert.equal(await directly('Подмена ' + tag, { account: regular, email: 'chuzhaya@example.test', no_telegram: false }), 302)
   assert.deepEqual([(await requestOf('Подмена ' + tag)).email, (await requestOf('Подмена ' + tag)).no_telegram], [regular, true])
+  // Новый ник означает, что писать можно, хотя раньше было отмечено «нет Telegram».
+  assert.equal(await directly('Ник ' + tag, { account: regular, telegram: '@novy_nik' }), 302)
+  assert.deepEqual([(await requestOf('Ник ' + tag)).telegram, (await requestOf('Ник ' + tag)).no_telegram], ['novy_nik', false])
   assert.equal(await directly('Чужая ' + tag, { account: 'chuzhaya@example.test' }), 422)
   assert.equal(await requestOf('Чужая ' + tag), undefined)
 

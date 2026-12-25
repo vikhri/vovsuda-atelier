@@ -10,6 +10,7 @@ import NotesForm from './NotesForm.vue'
 import Notices from './Notices.vue'
 import { moveRequest, moving } from './move'
 import { changedAt, day, tel, type OrderRequest } from './format'
+import { nickUrl } from './telegram'
 
 const props = defineProps<{ request: OrderRequest; services: Record<string, string>; heard: Record<string, string> }>()
 const open = computed(() => props.request.status !== 'closed')
@@ -62,7 +63,8 @@ const source = () => [props.request.heard_from ? props.heard[props.request.heard
         <dt>Имя</dt><dd>{{ request.customer }}</dd>
         <dt>Телефон</dt><dd><a :href="tel(request.phone)">{{ request.phone }}</a></dd>
         <template v-if="request.email"><dt>Почта</dt><dd><a :href="'mailto:' + request.email">{{ request.email }}</a></dd></template>
-        <dt>Telegram</dt><dd>{{ request.no_telegram ? 'нет или неудобно' : 'можно писать' }}</dd>
+        <dt>Telegram</dt><dd><a v-if="request.telegram" :href="nickUrl(request.telegram)" target="_blank" rel="noopener noreferrer">@{{ request.telegram }}</a>
+          <template v-else>{{ request.no_telegram ? 'нет или неудобно' : 'можно писать' }}</template></dd>
         <dt>Источник</dt><dd>{{ source() || 'не указан' }}</dd>
       </dl>
     </Blk>

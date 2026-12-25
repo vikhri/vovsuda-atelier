@@ -63,8 +63,8 @@ class OrderController
             ->orderBy('due')->orderByDesc('id');
 
         if ($admin) {
-            // Почта — ключ кабинета клиентки. Её и «Заметки по заказу» мастеру не передаём.
-            $query->addSelect('shipment', 'email', 'no_telegram', 'admin_notes');
+            // Почта — ключ кабинета клиентки. Её, ник и «Заметки по заказу» мастеру не передаём.
+            $query->addSelect('shipment', 'email', 'no_telegram', 'telegram', 'admin_notes');
         }
         $orders = $query->get();
         $payments = DB::table('payments')->orderBy('created_at')
@@ -238,7 +238,7 @@ class OrderController
                 'campaign' => $row->utm_campaign, 'content' => $row->utm_content, 'term' => $row->utm_term]),
             'consent_pd_at' => $row->consent_pd_at, 'consent_pd_version' => $row->consent_pd_version,
             'consent_marketing_at' => $row->consent_marketing_at,
-            'no_telegram' => (bool) $row->no_telegram,
+            'no_telegram' => (bool) $row->no_telegram, 'telegram' => $row->telegram,
             'notes' => $row->notes, 'admin_notes' => $row->admin_notes,
             'notices' => $notices->get($row->id, collect()),
             'files' => self::files($files->get($row->id, collect())),
@@ -260,11 +260,13 @@ class OrderController
             'price' => self::MONEY,
             'deposit' => self::MONEY,
             'no_telegram' => 'boolean',
+            'telegram' => Telegram::RULES,
             'request_id' => 'nullable|integer|min:1',
         ]);
         $requestId = $data['request_id'] ?? null;
         unset($data['request_id']);
         $data['email'] = isset($data['email']) ? ClientCodes::normalize($data['email']) : null;
+        $data['telegram'] = Telegram::nick($data['telegram'] ?? null);
         $data['price'] = self::kopecks($data['price']);
         $data['deposit'] = self::kopecks($data['deposit']);
         if ($data['service'] === 'repair') {
@@ -332,6 +334,16 @@ class OrderController
                 Billing::auto($order, $request->user()->id); // Счёт ждал почту.
             }
         });
+        return redirect('/atelier/orders/'.$id);
+    }
+
+    /** Ник клиента в Telegram. Указали ник — отметка «нет Telegram» снимается. */
+    public function telegram(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        abort_unless(DB::table('orders')->where('id', $id)->exists(), 404);
+        $nick = Telegram::nick($request->validate(['telegram' => Telegram::RULES])['telegram'] ?? null);
+        DB::table('orders')->where('id', $id)->update(['telegram' => $nick] + ($nick === null ? [] : ['no_telegram' => false]));
         return redirect('/atelier/orders/'.$id);
     }
 

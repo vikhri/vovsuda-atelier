@@ -6,6 +6,7 @@ import DateField from './DateField.vue'
 import FieldError from './FieldError.vue'
 import { isDate } from './date'
 import type { OrderRequest } from './format'
+import { NICK_ERROR } from './telegram'
 
 const props = defineProps<{ request: OrderRequest | null; services: Record<string, string> }>()
 /** Из заявки переносятся контакты, изделие, услуга, срок и записи, цену вносит администратор. */
@@ -13,7 +14,7 @@ const from = props.request
 const form = useForm({
   customer: from?.customer ?? '', phone: from?.phone ?? '', email: from?.email ?? '', garment: from?.garment ?? '',
   service: from?.service ?? '', due: from?.desired_date?.slice(0, 10) ?? '', notes: from?.notes ?? from?.wishes ?? '', admin_notes: from?.admin_notes ?? '', price: '', deposit: '',
-  no_telegram: from?.no_telegram ?? false, request_id: from?.id ?? null,
+  no_telegram: from?.no_telegram ?? false, telegram: from?.telegram ?? '', request_id: from?.id ?? null,
 })
 type Key = 'customer' | 'phone' | 'garment' | 'price' | 'deposit'
 /** Поля по блокам, как в карточке заказа. */
@@ -90,7 +91,13 @@ async function save() {
         <input id="o-email" v-model="form.email" class="input" type="email" autocomplete="off" :aria-invalid="!!form.errors.email" aria-describedby="oe-email">
         <FieldError v-if="form.errors.email" id="oe-email">Проверьте почту</FieldError>
       </div>
-      <label class="check wide"><input v-model="form.no_telegram" type="checkbox">Нет Telegram или неудобно получать в нём сообщения</label>
+      <div class="field wide">
+        <label for="o-telegram">Ник в Telegram <span class="opt">— необязательно</span></label>
+        <input id="o-telegram" v-model="form.telegram" class="input" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200"
+          :disabled="form.no_telegram" :aria-invalid="!!form.errors.telegram" aria-describedby="oe-telegram">
+        <FieldError v-if="form.errors.telegram" id="oe-telegram">{{ NICK_ERROR }}</FieldError>
+      </div>
+      <label class="check wide"><input v-model="form.no_telegram" type="checkbox" @change="form.clearErrors('telegram')">Нет Telegram или неудобно получать в нём сообщения</label>
     </fieldset>
     <fieldset class="blk">
       <legend>Оплата</legend>
