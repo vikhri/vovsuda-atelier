@@ -7,6 +7,7 @@ import FieldError from './FieldError.vue'
 import Icon from './Icon.vue'
 import RequestLabel from './RequestLabel.vue'
 import { isDate } from './date'
+import { PHOTOS, useFiles } from './files'
 import { models } from './models'
 import { PHONE_RULE, typePhone } from './phone'
 import { NICK_ERROR, NICK_RULE } from './telegram'
@@ -44,35 +45,9 @@ const errors: Partial<Record<keyof typeof form.errors, string>> = {
   reference_url: 'Нужна ссылка, начинающаяся с https://', consent_pd: 'Без согласия мы не сможем принять заявку',
 }
 const repair = computed(() => form.service === 'repair')
-const types: Record<string, string> = { 'image/jpeg': 'JPG', 'image/png': 'PNG', 'image/webp': 'WebP', 'application/pdf': 'PDF' }
-const notice = ref('')
-
-/** Файлы из выбора, перетаскивания и буфера обмена: тип, размер и число проверяются сразу. */
-const previews = ref<string[]>([])
+const { previews, notice, add, remove, pick } = useFiles(() => form.files, { ...PHOTOS, 'application/pdf': 'PDF' }, props.limits)
 const over = ref(false)
-function add(list: FileList | File[] | null | undefined) {
-  notice.value = ''
-  for (const file of Array.from(list ?? [])) {
-    if (!types[file.type]) notice.value = `«${file.name}»: подходят только JPG, PNG, WebP и PDF`
-    else if (file.size > props.limits.mb * 1024 * 1024) notice.value = `«${file.name}» больше ${props.limits.mb} МБ`
-    else if (form.files.length >= props.limits.files) notice.value = `Можно приложить не больше ${props.limits.files} файлов`
-    else {
-      form.files.push(file)
-      previews.value.push(file.type === 'application/pdf' ? '' : URL.createObjectURL(file))
-    }
-  }
-}
-function remove(index: number) {
-  form.files.splice(index, 1)
-  URL.revokeObjectURL(previews.value.splice(index, 1)[0])
-  notice.value = ''
-}
-onBeforeUnmount(() => previews.value.forEach(url => URL.revokeObjectURL(url)))
 const picker = ref<HTMLInputElement>()
-function pick(event: Event) {
-  add((event.target as HTMLInputElement).files)
-  picker.value!.value = ''
-}
 function drop(event: DragEvent) {
   over.value = false
   add(event.dataTransfer?.files)

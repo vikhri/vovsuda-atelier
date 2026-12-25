@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import Bill from './Bill.vue'
 import Blk from './Blk.vue'
 import FieldError from './FieldError.vue'
-import Icon from './Icon.vue'
-import Menu from './Menu.vue'
 import { changedAt, INVOICE, money, type Billing } from './format'
 import type { Step } from './step'
 
@@ -18,16 +16,46 @@ const opts = { preserveScroll: true }
 const act = useForm({})
 const revoke = () => act.post(url('invoices/' + props.billing.invoice!.id + '/revoke'), opts)
 
-const editing = ref(false)
+const asked = ref(false)
+const editing = computed(() => asked.value && props.billing.can_cancel)
+/** Уходят стоимость и первый этап, второй — всегда разница между ними. */
 const price = useForm({ price: '', deposit: '' })
+const last = ref('')
+/** После первой оплаты её сумма не меняется, вся разница идёт в остаток. */
+const locked = computed(() => props.billing.paid > 0)
+const parts = computed(() => !props.repair && (props.billing.staged || !locked.value))
+/** Копейки из поля; null — это не сумма. Пробелы между тысячами не мешают. */
+function kopecks(value: string) {
+  const text = value.replace(/\s/g, '').replace(',', '.')
+  return /^\d{1,8}(\.\d{1,2})?$/.test(text) ? Math.round(Number(text) * 100) : null
+}
+function minus(from: string, value: string) {
+  const [a, b] = [kopecks(from), kopecks(value)]
+  return a === null || b === null || a < b ? '' : rubles(a - b)
+}
+const total = computed({ get: () => price.price, set(value) { price.price = value; last.value = minus(value, price.deposit) } })
+const first = computed({ get: () => price.deposit, set(value) { price.deposit = value; last.value = minus(price.price, value) } })
+const second = computed({ get: () => last.value, set(value) {
+  last.value = value
+  const sum = kopecks(value)
+  if (locked.value) price.price = sum === null ? '' : rubles(props.billing.deposit + sum)
+  else price.deposit = minus(price.price, value)
+} })
 function edit() {
   price.price = rubles(props.billing.price)
-  price.deposit = rubles(props.billing.deposit)
+  first.value = rubles(props.billing.deposit)
   price.clearErrors()
-  editing.value = true
+  asked.value = true
   nextTick(() => document.getElementById('p-price')?.focus())
 }
-const savePrice = () => price.post(url('price'), { ...opts, onSuccess() { editing.value = false } })
+// Клиент заплатил, пока форма открыта: первый этап снова такой, как в заказе.
+watch(locked, () => { first.value = rubles(props.billing.deposit) })
+const savePrice = () => price.transform(data => ({ price: data.price.replace(/\s/g, ''), deposit: data.deposit.replace(/\s/g, '') }))
+  .post(url('price'), { ...opts, onSuccess() { asked.value = false } })
+const priceError = computed(() => {
+  const text = price.errors.price || price.errors.deposit
+  return text && !/^[А-Я]/.test(text) ? 'Проверьте суммы' : text
+})
 
 const refund = useForm({ withheld: '', reason: '', available: 0 })
 /** Сколько вернём при таком удержании; null — сумма не введена или не подходит. */
@@ -53,12 +81,6 @@ const manual = computed(() => props.billing.payments.filter(p => p.manual).reduc
 
 <template>
   <Blk id="pay" :now="now.block === 'pay'">
-    <template v-if="billing.can_cancel && !billing.invoice" #menu>
-      <Menu class="dots" title="Оплата" label="Ещё действия с оплатой">
-        <template #trigger><Icon name="more" /></template>
-        <button type="button" role="menuitem" class="menu-item" @click="edit">Изменить цену</button>
-      </Menu>
-    </template>
     <div class="stack">
       <dl class="money">
         <dt>Стоимость</dt><dd>{{ money(billing.price) }}</dd>
@@ -99,21 +121,27 @@ const manual = computed(() => props.billing.payments.filter(p => p.manual).reduc
       <p v-if="billing.offer?.reason" class="hint">{{ billing.offer.reason }}</p>
       <p v-else-if="billing.offer && !email" class="hint">Чтобы выставить счёт, укажите почту клиента.</p>
 
-      <div v-if="(billing.invoice && !billing.invoice.paying) || (billing.refundable && billing.refunds.length)" class="acts">
-        <button v-if="billing.invoice && !billing.invoice.paying" type="button" class="btn ghost sm" :disabled="act.processing" @click="revoke">Отозвать счёт</button>
+      <p v-if="billing.can_cancel && billing.invoice?.paying && !editing" class="hint">Стоимость можно будет изменить, когда начатая оплата закончится.</p>
+      <div v-else-if="!editing && (billing.can_cancel || (billing.refundable && billing.refunds.length))" class="acts">
+        <button v-if="billing.can_cancel" type="button" class="btn ghost sm" @click="edit">Изменить стоимость</button>
+        <button v-if="billing.invoice" type="button" class="btn ghost sm" :disabled="act.processing" @click="revoke">Отозвать счёт</button>
         <button v-if="billing.refundable && billing.refunds.length" type="button" class="btn ghost sm" :aria-expanded="more" @click="more = !more">
           {{ billing.refunds.some(item => item.returned) ? 'Вернуть ещё' : 'Изменить сумму возврата' }}</button>
       </div>
 
-      <form v-if="editing && billing.can_cancel && !billing.invoice" class="panel" @submit.prevent="savePrice">
-        <div class="field"><label for="p-price">Новая стоимость, ₽</label>
-          <input id="p-price" v-model="price.price" class="input" inputmode="decimal" required></div>
-        <div v-if="!repair" class="field"><label for="p-deposit">Из неё первый этап, ₽</label>
-          <input id="p-deposit" v-model="price.deposit" class="input" inputmode="decimal" required></div>
-        <p v-if="!repair" class="hint">Условия с новой ценой нужно будет подтвердить заново.</p>
-        <FieldError v-if="price.hasErrors">{{ price.errors.price || price.errors.deposit }}</FieldError>
-        <div class="acts"><button class="btn ghost sm" :disabled="price.processing">Сохранить цену</button>
-          <button type="button" class="btn ghost sm" @click="editing = false">Не менять</button></div>
+      <form v-if="editing" class="panel" @submit.prevent="savePrice">
+        <div class="field"><label for="p-price">Стоимость, ₽</label>
+          <input id="p-price" v-model="total" class="input" inputmode="decimal" autocomplete="off" required></div>
+        <div v-if="parts" class="parts">
+          <div class="field"><label for="p-first">Этап 1, ₽ <span v-if="locked" class="opt">— оплачен</span></label>
+            <input id="p-first" v-model="first" class="input" inputmode="decimal" autocomplete="off" :readonly="locked" required></div>
+          <div class="field"><label for="p-second">Этап 2, ₽</label>
+            <input id="p-second" v-model="second" class="input" inputmode="decimal" autocomplete="off"></div>
+        </div>
+        <p v-if="billing.invoice || parts" class="hint">{{ billing.invoice ? 'Прежний счёт отзовём, новый уйдёт сам. ' : '' }}{{ parts ? 'Новые условия клиент подтвердит при оплате.' : '' }}</p>
+        <FieldError v-if="priceError">{{ priceError }}</FieldError>
+        <div class="acts"><button class="btn ghost sm" :disabled="price.processing">Сохранить</button>
+          <button type="button" class="btn ghost sm" @click="asked = false">Не менять</button></div>
       </form>
       <form v-if="billing.refundable && (more || !billing.refunds.length)" class="panel" @submit.prevent="sendRefund">
         <h4>Вернуть деньги</h4>

@@ -151,15 +151,19 @@ class ClientController
             return redirect('/atelier/kabinet/orders/'.$paying.'?oplata=1');
         }
         return Inertia::render('Cabinet', [
-            'orders' => self::orders($email), 'requests' => self::requests($email), ...self::common($email),
+            'orders' => self::orders($email), 'requests' => self::talking($email)->concat(self::requests($email)), ...self::common($email),
         ]);
     }
 
     /** Один заказ по своему адресу. Чужой — 404. */
-    public function show(Request $request, int $id): Response
+    public function show(Request $request, int $id)
     {
         $email = $request->session()->get(self::SESSION);
-        $order = self::orders($email, $id)[0] ?? abort(404);
+        $order = self::orders($email, $id)[0] ?? null;
+        if (!$order) {
+            abort_unless(self::own($email, $id), 404);
+            return redirect('/atelier/kabinet'); // Заказ снова согласовывают: он показан в списке.
+        }
         return Inertia::render('CabinetOrder', ['order' => $order, ...self::common($email)]);
     }
 
@@ -168,7 +172,7 @@ class ClientController
     {
         $email = $request->session()->get(self::SESSION);
         abort_unless(self::own($email, $id), 404);
-        return RequestController::send(self::photos($email, [$id])->get($id) ?? abort(404));
+        return Files::send(self::photos($email, [$id])->get($id) ?? abort(404));
     }
 
     /**
@@ -194,6 +198,14 @@ class ClientController
         ];
     }
 
+    /** Заказ, который вернули в согласование, клиент видит в списке так же, как заявку. Отменённый — снова как заказ. */
+    private static function talking(string $email): Collection
+    {
+        return DB::table('orders')->where('email', $email)->where('stage', Talk::STAGE)->whereNull('cancelled_at')
+            ->orderByDesc('id')->get(['id', 'garment', 'service'])
+            ->map(fn ($o) => ['id' => $o->id, 'garment' => $o->garment, 'service' => $o->service, 'closed' => false, 'talk' => true, 'sent' => null]);
+    }
+
     /**
      * Свои заявки без заказа, новые первыми. Почту в форме никто не подтверждает, заявку мог оставить посторонний,
      * поэтому имени, телефона, пожеланий и файлов здесь нет.
@@ -212,7 +224,9 @@ class ClientController
     /** Свои заказы, новые первыми, или один из них. */
     private static function orders(string $email, ?int $id = null): Collection
     {
-        $orders = DB::table('orders')->where('email', $email)->when($id, fn ($q) => $q->where('id', $id))->orderByDesc('id')
+        $orders = DB::table('orders')->where('email', $email)
+            ->where(fn ($q) => $q->where('stage', '!=', Talk::STAGE)->orWhereNotNull('cancelled_at'))
+            ->when($id, fn ($q) => $q->where('id', $id))->orderByDesc('id')
             ->get(['id', 'garment', 'service', 'stage', 'due', 'price', 'deposit', 'delivery_price',
                 'handover_method', 'handover_state', 'inbound_state', 'cancelled_at', 'created_at']);
         $ids = $orders->pluck('id');

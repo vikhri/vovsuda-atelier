@@ -2,6 +2,8 @@
 
 namespace App;
 
+use Illuminate\Support\Facades\DB;
+
 /**
  * Получение изделия: выдача клиентке и входящая доставка вещи в ремонт.
  * Согласовано в #4, описание — в README. Это не стадия: стадия описывает изделие,
@@ -51,6 +53,24 @@ final class Handover
     public static function frozen(object $order): bool
     {
         return $order->handover_state !== null;
+    }
+
+    /** Запись в историю получения. */
+    public static function record(int $order, string $field, ?string $from, ?string $to, int $by, ?int $reverts = null): int
+    {
+        return DB::table('order_handover_changes')->insertGetId([
+            'order_id' => $order, 'field' => $field, 'from_value' => $from, 'to_value' => $to,
+            'reverts_id' => $reverts, 'created_by' => $by, 'created_at' => now(),
+        ]);
+    }
+
+    /** Снять все отметки о выдаче: в истории каждая отменяется отдельной записью. */
+    public static function clear(object $order, int $by): void
+    {
+        $history = fn () => DB::table('order_handover_changes')->where('order_id', $order->id)->orderBy('id')->get();
+        while ($top = self::undoable($history(), 'handover_state')) {
+            self::record($order->id, 'handover_state', $top->to_value, $top->from_value, $by, $top->id);
+        }
     }
 
     /**

@@ -2,7 +2,7 @@ import { chromium } from 'playwright'
 import { execFile, spawn, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import assert from 'node:assert/strict'
 import { startCrm } from './crm.mjs'
@@ -148,6 +148,12 @@ try {
     for (let i = 0; i < 60; i++) { if (await check()) return; await admin.waitForTimeout(100) }
     throw new Error('Условие не выполнилось: ' + check)
   }
+  /** Страница сотрудника с настоящей кириллицей: в HTML она приходит как \u0416, и поиск по русскому тексту ничего бы не нашёл. */
+  const source = async (page, path) => (await (await page.request.get(base + path)).text())
+    .replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
+  /** Запись в карточке: у блока и поля одно название. */
+  const note = (page, name) => page.locator('.acard').getByRole('textbox', { name, exact: true })
+  const HAND = 'Согласовано, передать в работу'
   const byId = async (page, id) => (await queue(page)).find(o => o.id === id)
   /** Карточка заказа по его адресу. */
   const open = async (page, title) => {
@@ -157,6 +163,8 @@ try {
     return page.locator('.acard')
   }
   const tag = randomUUID().slice(0, 8)
+  /** Слово из переписки сотрудников: у клиента, в письмах и в RetailCRM его быть не должно. */
+  const inner = 'inner-' + tag
   /** Фильтр списка на телефоне. */
   const filter = async (page, name) => {
     await page.locator('.pick-stage').click()
@@ -192,21 +200,22 @@ try {
   // Первый этап сам встаёт на половину цены, у ремонта этапов нет.
   await admin.getByLabel('Стоимость').fill('34000')
   assert.equal(await admin.getByLabel('Первый этап').inputValue(), '17000')
-  await admin.getByLabel('Вид услуги').selectOption('repair')
+  await admin.getByLabel('Услуга').selectOption('repair')
   assert.equal(await admin.getByLabel('Первый этап').count(), 0)
   for (const [field, value] of Object.entries({
     'Имя и фамилия': 'Тест Примерова', 'Телефон': '+70000000000',
-    'Изделие': garment, 'Дата выдачи': '2031-05-14', 'Стоимость': '13000,51',
-    'Почта клиента': payerMail, 'Комментарий мастеру': 'Проверить рукав', 'Заметки по заказу': 'Уступили в цене ' + tag,
+    'Изделие': garment, 'Срок': '2031-05-14', 'Стоимость': '13000,51', 'Почта': payerMail,
   })) await admin.getByLabel(field).fill(value)
-  assert.equal(await admin.getByLabel('Дата выдачи').inputValue(), '14.05.2031')
-  await admin.getByText('Создать заказ').click()
-  await admin.getByRole('heading', { name: garment }).waitFor()
+  await note(admin, 'Комментарий мастеру').fill('Проверить рукав')
+  await note(admin, 'Заметки по заказу').fill('Уступили в цене ' + tag)
+  assert.equal(await admin.getByLabel('Срок').inputValue(), '14.05.2031')
+  await admin.getByRole('button', { name: HAND }).click()
+  await admin.locator('.acard .nowbox-title', { hasText: 'Ждём вещь от клиента' }).waitFor()
   const find = async () => (await queue(admin)).find(o => o.garment === garment)
   const initial = await find()
   assert.deepEqual([initial.billing.price, initial.billing.deposit, initial.billing.balance, initial.billing.staged],
     [1300051, 0, 1300051, false])
-  assert.equal(admin.url(), base + '/orders/' + initial.id)
+  await admin.waitForURL(base + '/orders/' + initial.id)
   assert.deepEqual(initial.billing.payments, [])
   assert.equal(initial.service, 'repair')
   assert.equal(initial.stage, 'work')
@@ -236,11 +245,12 @@ try {
   for (const [data, expected] of [
     [{ from: 'fitting', to: 'prepay' }, 422], [{ from: 'work', to: 'ready' }, 422],
     [{ from: 'fitting', to: 'issued' }, 422], [{ from: 'fitting', to: 'sewing' }, 422], [{ from: 'work', to: 'fitting' }, 302],
-    [{ from: 'fitting', to: 'work' }, 302], [{ from: 'work', to: 'payment' }, 422], [{ from: 'work', to: 'ready' }, 302],
+    [{ from: 'fitting', to: 'work' }, 302], [{ from: 'work', to: 'agreed' }, 422], [{ from: 'work', to: 'ready' }, 302],
   ]) assert.equal(await post(admin, stagePath, data), expected, JSON.stringify(data))
   const staged = await find()
   assert.equal(staged.stage, 'ready')
-  assert.deepEqual(staged.moves, ['work', 'fitting', 'payment'])
+  // Администратор переводит куда угодно, у ремонта нет только предоплаты.
+  assert.deepEqual([staged.moves, Object.keys(staged.blocks)], [['talk', 'work', 'fitting', 'payment', 'done'], ['prepay']])
   assert.deepEqual(staged.history.map(h => h.to_stage), ['work', 'fitting', 'work', 'ready'])
   assert(staged.history.every(h => h.author === 'admin@atelier.test' && !h.revert
     && /^\d{4}-\d\d-\d\d \d\d:\d\d/.test(h.created_at)))
@@ -253,17 +263,17 @@ try {
   }), 302)
   const plain = (await queue(admin)).find(o => o.garment === pattern)
   // Пошив ждёт предоплаты: счёт на первый этап ушёл сам, начать без неё может только администратор, примерки пока нет.
-  assert.deepEqual([plain.stage, plain.moves, plain.can_meet, plain.unprepaid], ['prepay', ['work'], false, false])
+  assert.deepEqual([plain.stage, plain.moves, plain.can_meet, plain.unprepaid], ['prepay', ['talk', 'work', 'fitting', 'ready', 'payment', 'done'], false, false])
   assert.deepEqual([plain.billing.invoice.kind, plain.billing.invoice.amount, plain.billing.offer], ['stage1', 5000, null])
   assert.deepEqual((await byId(master, plain.id)).moves, [])
   const plainStage = '/orders/' + plain.id + '/stage'
   assert.equal(await post(master, plainStage, { from: 'prepay', to: 'work' }), 422)
-  assert.equal(await post(admin, plainStage, { from: 'prepay', to: 'ready' }), 422)
   assert.equal(await post(admin, '/orders/' + plain.id + '/meetings', { starts_at: '2031-05-01T15:00' }), 422)
   // Предоплата пришла: заказ сам встал в работу.
   await settle(plain.id)
   const started = await byId(admin, plain.id)
-  assert.deepEqual([started.stage, started.moves, started.unprepaid], ['work', ['fitting', 'ready'], false])
+  assert.deepEqual([started.stage, started.moves, started.unprepaid], ['work', ['talk', 'fitting', 'ready', 'payment', 'done'], false])
+  assert.equal(started.blocks.prepay, 'Предоплата уже получена')
   assert.deepEqual(started.history.map(h => [h.from_stage, h.to_stage, h.author]),
     [[null, 'prepay', 'admin@atelier.test'], ['prepay', 'work', 'программа']])
   // Сдать пошив без единой примерки может только администратор.
@@ -324,14 +334,15 @@ try {
   const records = { notes: 'Рукав короче на 2 см', admin_notes: 'Только для администратора ' + tag }
   assert.equal(await post(master, '/orders/' + initial.id + '/notes', records), 403)
   await open(admin, garment)
-  await admin.getByLabel('Заметки по заказу').fill(records.admin_notes)
-  await admin.getByLabel('Комментарий мастеру').fill(records.notes)
-  await admin.getByRole('button', { name: 'Сохранить записи' }).click()
-  await admin.getByRole('button', { name: 'Сохранить записи' }).waitFor({ state: 'detached' })
-  assert.deepEqual([(await find()).notes, (await find()).admin_notes], [records.notes, records.admin_notes])
+  await note(admin, 'Заметки по заказу').fill(records.admin_notes)
+  await note(admin, 'Комментарий мастеру').fill(records.notes)
+  await note(admin, 'Комментарий мастеру').blur()
+  await until(async () => (await find()).notes === records.notes && (await find()).admin_notes === records.admin_notes)
   await master.reload()
   await masterCard.getByText(records.notes).waitFor()
-  assert(!/admin_notes|Только для администратора|Уступили в цене|Заметки по заказу/.test(await (await master.request.get(base + '/orders/' + initial.id)).text()))
+  assert((await source(admin, '/orders/' + initial.id)).includes(records.admin_notes))
+  const masterPage = await source(master, '/orders/' + initial.id)
+  assert(masterPage.includes(records.notes) && !/admin_notes|Только для администратора|Уступили в цене|Заметки по заказу/.test(masterPage))
   assert.equal(reworked.billing.balance, 1300051)
   // #4: примерки, итог, неявка, выдача, доставка и входящая вещь.
   const fitPath = '/orders/' + plain.id + '/meetings'
@@ -485,7 +496,7 @@ try {
   await fit.getByRole('button', { name: 'Отметить выдачу клиенту' }).click()
   await until(async () => (await byId(admin, plain.id)).handover.state === 'issued')
   fitted = await byId(admin, plain.id)
-  assert.deepEqual([fitted.frozen, fitted.moves, fitted.can_meet], [true, [], false])
+  assert.deepEqual([fitted.frozen, fitted.moves, fitted.can_meet, (await byId(master, plain.id)).moves], [true, ['talk', 'work', 'fitting', 'ready'], false, []])
   assert.deepEqual(fitted.handover.history.map(h => [h.field, h.from, h.to, h.author]),
     [['handover_state', null, 'issued', 'master@atelier.test']])
   assert.equal(await post(master, plainStage, { from: 'payment', to: 'work' }), 422)
@@ -496,7 +507,7 @@ try {
   assert.equal(await post(admin, handPath + '/undo', { field: 'handover_state', change: issued.id }), 302)
   assert.equal(await post(admin, handPath + '/undo', { field: 'handover_state', change: issued.id }), 302)
   fitted = await byId(admin, plain.id)
-  assert.deepEqual([fitted.handover.state, fitted.frozen, fitted.moves], [null, false, ['work', 'ready']])
+  assert.deepEqual([fitted.handover.state, fitted.frozen, fitted.moves], [null, false, ['talk', 'work', 'fitting', 'ready', 'done']])
   assert.equal(await post(admin, handPath, { mark: 'issue' }), 302)
   assert.equal(await post(admin, handPath, { mark: 'issue' }), 302)
   fitted = await byId(admin, plain.id)
@@ -588,9 +599,9 @@ try {
       ['attachments','attention','can_meet','cancelled','customer','due','frozen','garment','handover','history','id','meetings','moves',
         'notes','phone','reference','service','stage','unprepaid'])
   }
-  const html = await (await master.request.get(base + '/orders')).text()
+  const html = await source(master, '/orders')
   assert(!/price|deposit|payments|balance|shipment|1300051|0000-0000-42|admin_notes|Только для администратора|Ждёт расчёт/.test(html))
-  for (const action of ['invoices', 'invoices/1/revoke', 'price', 'cancel', 'restore', 'refunds', 'refunds/1/retry', 'receipts/1/retry', 'receipts/1/manual']) {
+  for (const action of ['invoices', 'invoices/1/revoke', 'price', 'cancel', 'refunds', 'refunds/1/retry', 'receipts/1/retry', 'receipts/1/manual']) {
     assert.equal(await post(master, '/orders/' + initial.id + '/' + action, { kind: 'full', work: 1, delivery: '0' }), 403)
   }
   assert.equal(await post(master, '/orders', { role: 'admin' }), 403)
@@ -872,7 +883,7 @@ try {
   const requestsOf = async () => (await (await admin.request.get(base + '/orders', { headers: { 'X-Inertia': 'true' } })).json()).props.requests
   let requests = await requestsOf()
   const sent = requests.find(r => r.id === requestId)
-  assert.deepEqual([sent.garment, sent.service, sent.status, sent.heard_from, sent.desired_date.slice(0, 10), sent.utm],
+  assert.deepEqual([sent.garment, sent.service, sent.status, sent.heard_from, sent.due.slice(0, 10), sent.utm],
     [wanted, 'custom', 'new', 'telegram', '2031-06-01', { source: 'test-ads', campaign: 'spring' }])
   assert.deepEqual(sent.files.map(f => [f.name, f.image]), [['эскиз.png', true], ['мерки.pdf', false]])
   assert(sent.consent_pd_at && sent.consent_pd_version && sent.consent_marketing_at === null)
@@ -909,8 +920,9 @@ try {
   assert.deepEqual(await image.body(), png)
   assert.match((await admin.request.get(base + sent.files[1].url.slice('/atelier'.length))).headers()['content-disposition'], /^attachment/)
   assert.equal(await post(master, `/requests/${directRequest.id}/status`, { from: 'new', to: 'closed' }), 403)
-  assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'new', to: 'closed' }), 302)
-  assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'new', to: 'closed' }), 302)
+  // Новую заявку можно взять только в согласование. Не договорились — в «Завершённые», повтор ничего не меняет.
+  for (const to of ['closed', 'work', 'agreed']) assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'new', to }), 422)
+  for (const [from, to] of [['new', 'talk'], ['talk', 'closed'], ['talk', 'closed']]) assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from, to }), 302)
   assert.equal((await requestsOf()).find(r => r.id === directRequest.id).status, 'closed')
   // Закрытая без заказа видна в истории 30 дней. Потом её нет, и код на эту почту не уходит, а ответ прежний.
   const denied = await fresh()
@@ -943,16 +955,25 @@ try {
   // Заказ из заявки в интерфейсе администратора: поля переносятся, вложения видит мастер.
   await admin.goto(base + '/orders')
   await filter(admin, /^Заявки/)
-  // Закрыть и вернуть заявку можно, не открывая её.
+  // Заявку переводят тем же списком, что и заказ, не открывая её. Новую — только в согласование, дальше куда угодно.
   const directCard = admin.locator(`[data-card=request${directRequest.id}]`)
-  await directCard.getByRole('button', { name: 'Новая заявка' }).click()
-  await admin.getByRole('menuitem', { name: 'Закрыть без заказа' }).click()
+  const directStage = directCard.getByRole('combobox', { name: 'Стадия' })
+  const listed = select => select.evaluate(node => [...node.options].map(option => option.label))
+  assert.deepEqual(await listed(directStage), ['Заявки', 'Согласование'])
+  await directStage.selectOption({ label: 'Согласование' })
   await directCard.waitFor({ state: 'detached' })
   assert.equal(admin.url(), base + '/orders')
-  await admin.getByRole('button', { name: /^Закрытые заявки/ }).click()
-  await directCard.getByRole('button', { name: 'Закрытая заявка' }).click()
-  await admin.getByRole('menuitem', { name: 'Вернуть в заявки' }).click()
-  await directCard.getByRole('button', { name: 'Новая заявка' }).waitFor()
+  await filter(admin, /^Согласование/)
+  assert.deepEqual(await listed(directStage), ['Заявки', 'Согласование', 'Ожидает предоплаты', 'В работе', 'Ожидается примерка',
+    'Готово к выдаче', 'Ожидает финальной оплаты', 'Завершённые'])
+  assert.equal(await directCard.getByRole('button').count(), 0)
+  await directStage.selectOption({ label: 'Завершённые' })
+  await directCard.waitFor({ state: 'detached' })
+  await filter(admin, /^Завершённые/)
+  assert.equal(await directStage.evaluate(node => node.selectedOptions[0].label), 'Отменён')
+  await directStage.selectOption({ label: 'Заявки' })
+  await directCard.waitFor({ state: 'detached' })
+  await filter(admin, /^Заявки/)
   await admin.locator(`[data-card=request${requestId}]`).getByRole('link', { name: wanted }).click()
   const requestCard = admin.locator('.acard')
   await requestCard.getByRole('heading', { name: wanted }).waitFor()
@@ -961,15 +982,18 @@ try {
   await admin.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click()
   assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   // Согласование: заявка в своей колонке, записи о разговоре остаются в ней, мастер её не видит, клиент видит новый статус.
-  await requestCard.getByRole('button', { name: 'Взять в согласование' }).click()
-  await requestCard.getByText('Согласование: договоритесь').waitFor()
+  const cardStage = requestCard.getByRole('combobox', { name: 'Стадия' })
+  assert.deepEqual([await requestCard.getByText('Записи к заказу').count(), await requestCard.locator('.btn:not(.back)').count()], [0, 0])
+  await cardStage.selectOption({ label: 'Согласование' })
+  await requestCard.getByText('Чтобы передать в работу, укажите стоимость').waitFor()
+  assert.deepEqual(await requestCard.locator('.btn:not(.back):not(a)').count(), 0)
   assert.equal(await post(master, `/requests/${requestId}/notes`, { notes: 'x' }), 403)
-  assert.equal(await requestCard.getByLabel('Комментарий мастеру').inputValue(), 'Длина миди')
-  await requestCard.getByLabel('Комментарий мастеру').fill('Длина миди, подклад')
-  await requestCard.getByLabel('Заметки по заказу').fill('Ждёт расчёт ' + tag)
-  await requestCard.getByRole('button', { name: 'Сохранить записи' }).click()
+  assert.equal(await note(admin, 'Комментарий мастеру').inputValue(), 'Длина миди')
+  await note(admin, 'Комментарий мастеру').fill('Длина миди, подклад')
+  await note(admin, 'Заметки по заказу').fill('Ждёт расчёт ' + tag)
+  await note(admin, 'Заметки по заказу').blur()
   await until(async () => (await requestsOf()).find(r => r.id === requestId).admin_notes === 'Ждёт расчёт ' + tag)
-  assert(!(await (await master.request.get(base + '/orders')).text()).includes(wanted))
+  assert((await source(admin, '/orders')).includes(wanted) && !(await source(master, '/orders')).includes(wanted))
   assert.equal((await master.request.get(base + '/requests/' + requestId)).status(), 403)
   const talking = await cabinet(vera)
   assert.deepEqual([talking.orders, talking.requests.map(r => [r.id, r.closed, r.talk])], [[], [[requestId, false, true]]])
@@ -977,7 +1001,7 @@ try {
   await vera.reload()
   await vera.getByText('Согласуем детали', { exact: true }).waitFor()
   {
-    // На доске заявку можно перетащить в согласование и обратно, а в заказ — нет.
+    // На доске заявку можно перетащить в согласование и обратно.
     const desk = await browser.newPage({ viewport: { width: 1440, height: 760 }, storageState: await admin.context().storageState() })
     desk.setDefaultTimeout(6500)
     desk.on('pageerror', console.error)
@@ -991,35 +1015,47 @@ try {
     await drag('Согласование', 'Заявки')
     await spot('Заявки').waitFor()
     await drag('Заявки', 'В работе')
-    await desk.getByText('Сначала создайте из заявки заказ').waitFor()
+    await desk.getByText('Сначала переведите заявку в «Согласование»').waitFor()
     await drag('Заявки', 'Согласование')
     await spot('Согласование').waitFor()
+    // Без стоимости в работу не передать ни мышью, ни списком: карточка открывается на этом поле.
+    await drag('Согласование', 'В работе')
+    await desk.getByText('Укажите стоимость, чтобы передать в работу').waitFor()
+    await desk.waitForFunction(() => document.activeElement.id === 'o-price')
+    assert.equal(desk.url(), base + '/requests/' + requestId)
+    await desk.locator('.acard').getByRole('combobox', { name: 'Стадия' }).selectOption({ label: 'В работе' })
+    await desk.waitForFunction(() => document.activeElement.id === 'o-price' && document.querySelector('.acard select.stage').value === 'talk')
+    await desk.keyboard.press('Escape')
+    await desk.locator('.acard').waitFor({ state: 'detached' })
     assert(await desk.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await desk.context().close()
   }
-  await requestCard.getByRole('link', { name: 'Создать заказ' }).click()
-  assert.deepEqual([await admin.getByLabel('Изделие').inputValue(), await admin.getByLabel('Дата выдачи').inputValue(),
-    await admin.getByLabel('Комментарий мастеру').inputValue(), await admin.getByLabel('Заметки по заказу').inputValue()],
+  // Поля заявки уже в карточке и сохраняются сами. Неверная дата не сохраняется, без неё заказ не передать.
+  await admin.reload()
+  assert.deepEqual([await admin.getByLabel('Изделие').inputValue(), await admin.getByLabel('Срок').inputValue(),
+    await note(admin, 'Комментарий мастеру').inputValue(), await note(admin, 'Заметки по заказу').inputValue()],
     [wanted, '01.06.2031', 'Длина миди, подклад', 'Ждёт расчёт ' + tag])
-  // Без даты выдачи заказ не создаётся.
   await admin.getByLabel('Стоимость').fill('5000')
-  await admin.getByLabel('Дата выдачи').fill('31.02.2031')
-  await admin.locator('form.create').getByRole('button', { name: 'Создать заказ' }).click()
-  await admin.getByText('Проверьте дату выдачи').waitFor()
-  assert.equal(await admin.evaluate(() => document.activeElement.id), 'o-due')
-  await admin.getByLabel('Дата выдачи').fill('01.06.2031')
-  await admin.getByLabel('Стоимость').fill('5000')
-  await admin.locator('form.create').getByRole('button', { name: 'Создать заказ' }).click()
-  await requestCard.locator('select.stage').waitFor()
+  await admin.getByLabel('Срок').fill('31.02.2031')
+  await admin.getByLabel('Срок').blur()
+  await requestCard.getByText('Проверьте дату').waitFor()
+  await requestCard.getByText('укажите срок').waitFor()
+  assert.equal(await requestCard.getByRole('button', { name: HAND }).count(), 0)
+  await cardStage.selectOption({ label: 'Ожидает предоплаты' })
+  await admin.getByText('Сначала исправьте').waitFor()
+  await admin.waitForFunction(() => document.activeElement.id === 'o-due')
+  assert.deepEqual((await requestsOf()).find(r => r.id === requestId).talk, { price: 500000, deposit: 250000, missing: [] })
+  await admin.getByLabel('Срок').fill('01.06.2031')
+  await requestCard.getByRole('button', { name: HAND }).click()
+  await requestCard.getByText('Ждём оплату: этап 1').waitFor()
   requests = await requestsOf()
   assert(!requests.some(r => r.id === requestId))
   const made = (await queue(master)).find(o => o.garment === wanted)
   assert.equal(admin.url(), base + '/orders/' + made.id)
   // Принятая заявка ведёт в свой заказ, второй раз её не принять.
-  for (const url of ['/requests/' + requestId, '/orders/new?request=' + requestId]) {
-    await admin.goto(base + url)
-    assert.equal(admin.url(), base + '/orders/' + made.id)
-  }
+  await admin.goto(base + '/requests/' + requestId)
+  assert.equal(admin.url(), base + '/orders/' + made.id)
+  assert.equal(await post(admin, `/requests/${requestId}/status`, { from: 'talk', to: 'agreed' }), 422)
   assert.deepEqual([made.attachments.length, made.reference, made.service], [2, 'https://example.test/look', 'custom'])
   assert.deepEqual([made.stage, made.notes], ['prepay', 'Длина миди, подклад'])
   const madeFull = await byId(admin, made.id)
@@ -1045,18 +1081,16 @@ try {
   assert.deepEqual([moved.orders, moved.requests], [[], []])
   assert.equal(await post(admin, '/orders/' + made.id + '/email', { email: veraMail }), 302)
   await vera.context().close()
-  assert.equal(await post(admin, '/orders', { customer: 'Т', phone: '+70000000000', garment: 'Дубль', service: 'repair',
-    due: '2031-06-01', price: '1', deposit: '0', request_id: requestId }), 422)
   // #69: ник — ссылка на переписку в заявке и в заказе, в заказе его исправляют. Мастер его не получает.
   await admin.goto(base + '/requests/' + directRequest.id)
   const nickLink = name => requestCard.getByRole('link', { name: '@' + name, exact: true })
   assert.deepEqual([await nickLink('Pryamaya_1').getAttribute('href'), await nickLink('Pryamaya_1').getAttribute('target')], ['https://t.me/Pryamaya_1', '_blank'])
-  await requestCard.getByRole('link', { name: 'Создать заказ' }).click()
+  await cardStage.selectOption({ label: 'Согласование' })
   assert.equal(await admin.getByLabel('Ник в Telegram').inputValue(), 'Pryamaya_1')
+  assert.equal(await requestCard.getByRole('link', { name: 'Написать в Telegram' }).getAttribute('href'), 'https://t.me/Pryamaya_1')
   await admin.getByLabel('Стоимость').fill('1000')
-  await admin.getByLabel('Дата выдачи').fill('01.06.2031')
-  await admin.locator('form.create').getByRole('button', { name: 'Создать заказ' }).click()
-  await requestCard.locator('select.stage').waitFor()
+  await admin.getByLabel('Срок').fill('01.06.2031')
+  await requestCard.getByRole('button', { name: HAND }).click()
   await nickLink('Pryamaya_1').waitFor()
   const nicked = (await queue(admin)).find(o => o.garment === direct)
   assert.deepEqual([nicked.telegram, nicked.no_telegram], ['Pryamaya_1', false])
@@ -1069,14 +1103,13 @@ try {
   await admin.locator('#telegram-edit').getByRole('button', { name: 'Сохранить' }).click()
   await nickLink('ispravlen_1').waitFor()
   assert.equal((await byId(admin, nicked.id)).telegram, 'ispravlen_1')
-  const masterSees = await (await master.request.get(base + '/orders/' + nicked.id)).text()
-  // Кириллица в HTML экранирована, поэтому заказ ищем по метке латиницей.
-  assert(masterSees.includes(direct.slice(-8)) && !/ispravlen_1|Pryamaya_1|telegram/i.test(masterSees))
+  const masterSees = await source(master, '/orders/' + nicked.id)
+  assert(masterSees.includes(direct) && !/ispravlen_1|Pryamaya_1|telegram/i.test(masterSees))
   assert.equal(await post(master, '/orders/' + nicked.id + '/telegram', { telegram: 'master_nick' }), 403)
   assert.equal(await post(admin, '/orders/' + nicked.id + '/telegram', { telegram: '' }), 302)
   assert.deepEqual([(await byId(admin, nicked.id)).telegram, (await byId(admin, nicked.id)).no_telegram], [null, false])
   await guest.close()
-  assert(!/admin_notes|Ждёт расчёт/.test(await (await master.request.get(base + '/orders')).text()))
+  assert((await source(admin, '/orders')).includes('Ждёт расчёт ' + tag) && !/admin_notes|Ждёт расчёт/.test(await source(master, '/orders')))
   // Письмо о заявке — без имени и изделия.
   await notify(later())
   const formMail = mails(veraMail).map(qp).find(text => text.includes('Мы получили вашу заявку № ' + requestId + '.'))
@@ -1249,7 +1282,7 @@ try {
     assert.equal(await mine(), 'work')
     await go(id, 'ready')
     const again = await byId(admin, id)
-    assert.deepEqual([again.moves, again.handover.marks, again.billing.balance, again.billing.offer], [['work', 'fitting'], ['issue'], 0, null])
+    assert.deepEqual([again.moves, again.handover.marks, again.billing.balance, again.billing.offer], [['talk', 'work', 'fitting', 'done'], ['issue'], 0, null])
     assert.equal(await post(master, '/orders/' + id + '/handover', { mark: 'issue' }), 302)
     // Отказ до предоплаты: отмена с причиной, счёт отозван.
     assert.equal(await post(admin, '/orders', { customer: 'Тест Отказова', phone: '+70000000046', email: payerMail, garment: 'Отказ ' + tag,
@@ -1257,7 +1290,112 @@ try {
     const refused = (await queue(admin)).find(o => o.garment === 'Отказ ' + tag)
     assert.equal(await post(admin, '/orders/' + refused.id + '/cancel', { reason: 'Клиент передумал' }), 302)
     const gone = await byId(admin, refused.id)
-    assert.deepEqual([gone.cancelled, gone.moves, gone.billing.invoice], [true, [], null])
+    assert.deepEqual([gone.cancelled, gone.moves, gone.billing.invoice], [true, ['talk', 'prepay', 'work', 'fitting', 'ready', 'payment'], null])
+  }
+
+  {
+    // Стоимость и части оплаты правит администратор прямо в блоке «Оплата».
+    const make = async (name, fields) => {
+      assert.equal(await post(admin, '/orders', { customer: 'Тест Ценова', phone: '+70000000047', email: payerMail, garment: name + ' ' + tag,
+        due: '2031-07-01', price: '1000', deposit: '0', ...fields }), 302)
+      return (await queue(admin)).find(o => o.garment === name + ' ' + tag).id
+    }
+    const reprice = (id, price, deposit = '0') => post(admin, '/orders/' + id + '/price', { price, deposit })
+    const bills = async id => { const { invoice: i } = await billing(id); return i && [i.kind, i.amount, i.delivery] }
+    const pay = async id => post(payer, '/kabinet/orders/' + id + '/pay', { invoice: (await billing(id)).invoice.id, terms: true })
+    const give = id => post(master, '/orders/' + id + '/handover', { mark: 'issue' })
+    const id = await make('Новая цена', { service: 'pattern', deposit: '400' })
+    const old = (await billing(id)).invoice.id
+    const card = await open(admin, 'Новая цена ' + tag)
+    const [total, one, two] = ['Стоимость, ₽', /^Этап 1, ₽/, 'Этап 2, ₽'].map(name => card.getByLabel(name))
+    const sums = () => Promise.all([total, one, two].map(field => field.inputValue()))
+    await card.getByRole('button', { name: 'Изменить стоимость' }).click()
+    assert.deepEqual(await sums(), ['1000', '400', '600'])
+    await total.fill('1 200')
+    assert.deepEqual(await sums(), ['1 200', '400', '800'])
+    await one.fill('500,50')
+    assert.deepEqual(await sums(), ['1 200', '500,50', '699.5'])
+    await two.fill('600')
+    assert.deepEqual(await sums(), ['1 200', '600', '600'])
+    assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await card.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await until(async () => (await billing(id)).price === 120000)
+    await total.waitFor({ state: 'detached' })
+    // Прежний счёт отозван, новый ушёл сам. По старому заплатить нельзя.
+    assert.deepEqual(await bills(id), ['stage1', 60000, 0])
+    assert.notEqual((await billing(id)).invoice.id, old)
+    assert.equal(await post(payer, '/kabinet/orders/' + id + '/pay', { invoice: old, terms: true }), 422)
+    for (const [price, deposit] of [['1200', '1200'], ['1200', '0'], ['0', '0'], ['abc', '600']]) assert.equal(await reprice(id, price, deposit), 422)
+    // Клиент начал платить: ждём конца оплаты. Повтор с теми же суммами ничего не меняет.
+    assert.equal(await pay(id), 302)
+    assert.equal(await reprice(id, '1300', '600'), 422)
+    assert.equal(await reprice(id, '1200', '600'), 302)
+    assert.equal((await billing(id)).invoice.paying, true)
+    await open(admin, 'Новая цена ' + tag)
+    await card.getByText('Стоимость можно будет изменить').waitFor()
+    assert.equal(await card.getByRole('button', { name: 'Изменить стоимость' }).count(), 0)
+    kassa.finish(kassa.payments.at(-1))
+    assert.equal(await webhook({ id: kassa.payments.at(-1).id }), 200)
+    // Первый этап оплачен: он не меняется, разница идёт во второй. Меньше оплаченного нельзя, остаток меньше рубля тоже.
+    for (const [price, deposit] of [['1300', '700'], ['599', '600'], ['600.50', '600']]) assert.equal(await reprice(id, price, deposit), 422)
+    await open(admin, 'Новая цена ' + tag)
+    await card.getByRole('button', { name: 'Изменить стоимость' }).click()
+    assert.equal(await one.getAttribute('readonly'), '')
+    await total.fill('500')
+    await card.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await card.getByText(/Уже оплачено 600.₽\. Стоимость не может быть меньше/).waitFor()
+    await two.fill('700')
+    assert.deepEqual(await sums(), ['1300', '600', '700'])
+    await card.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await until(async () => (await billing(id)).price === 130000)
+    assert.equal(await bills(id), null)
+    await go(id, 'ready', 'payment')
+    assert.deepEqual(await bills(id), ['stage2', 70000, 0])
+    assert.equal(await reprice(id, '1400', '600'), 302)
+    assert.deepEqual(await bills(id), ['stage2', 80000, 0])
+    // Стоимость снизили до оплаченного: доплачивать нечего. Подняли — вещь не отдаём, пока не доплатят.
+    assert.equal(await reprice(id, '600', '600'), 302)
+    assert.deepEqual([await bills(id), (await byId(master, id)).handover.marks], [null, ['issue']])
+    assert.equal(await reprice(id, '900', '600'), 302)
+    assert.deepEqual([await bills(id), (await byId(master, id)).handover.marks], [['stage2', 30000, 0], []])
+    await settle(id)
+    assert.equal(await reprice(id, '1000', '600'), 302)
+    assert.deepEqual([await bills(id), (await byId(admin, id)).handover.marks, await give(id)], [['rest', 10000, 0], [], 422])
+    assert.equal((await cabinet(payer)).orders.find(o => o.id === id).invoice.title, 'Остаток стоимости')
+    await settle(id)
+    assert.equal(await give(id), 302)
+    assert.equal(await reprice(id, '1100', '600'), 422)
+    const { price_history } = await byId(admin, id)
+    assert.deepEqual(price_history.map(h => h.price[1]), [120000, 130000, 140000, 60000, 90000, 100000])
+    assert.deepEqual([price_history[0].price, price_history[0].deposit, price_history[0].author], [[100000, 120000], [40000, 60000], 'admin@atelier.test'])
+    await open(admin, 'Новая цена ' + tag)
+    await card.getByText('История', { exact: true }).click()
+    await card.getByText(/Стоимость: 1.000.₽ → 1.200.₽ · Этап 1: 400.₽ → 600.₽/).waitFor()
+    assert.equal(await card.getByRole('button', { name: 'Изменить стоимость' }).count(), 0)
+
+    // Начали без предоплаты: счёт на первый этап при правке остаётся счётом на первый этап, даже когда изделие готово.
+    const trusted = await make('Цена без предоплаты', { service: 'custom', deposit: '400' })
+    await go(trusted, 'work', 'ready')
+    assert.equal(await reprice(trusted, '1500', '700'), 302)
+    assert.deepEqual(await bills(trusted), ['stage1', 70000, 0])
+
+    // Ремонт с доставкой оплачен целиком: новая разница — за работу, а не за доставку. Оплаченная доставка остаётся.
+    const repair = await make('Цена ремонта', { service: 'repair' })
+    assert.equal(await post(admin, '/orders/' + repair + '/handover/method', { method: 'delivery' }), 302)
+    await go(repair, 'ready')
+    assert.equal(await post(admin, '/orders/' + repair + '/stage', { from: 'ready', to: 'payment', delivery: '300' }), 302)
+    assert.equal(await reprice(repair, '1100'), 302)
+    assert.deepEqual(await bills(repair), ['full', 140000, 30000])
+    await settle(repair)
+    assert.equal(await reprice(repair, '1099'), 422)
+    assert.equal(await reprice(repair, '1200'), 302)
+    assert.deepEqual([await bills(repair), (await billing(repair)).balance], [['rest', 10000, 0], 10000])
+    assert.equal(await post(admin, '/orders/' + repair + '/invoices/' + (await billing(repair)).invoice.id + '/revoke', {}), 302)
+    assert.deepEqual((await billing(repair)).offer, { kind: 'rest', work: 10000 })
+    assert.equal(await post(admin, '/orders/' + repair + '/handover/method', { method: 'pickup' }), 302)
+    assert.deepEqual([(await billing(repair)).delivery, (await billing(repair)).balance], [30000, 10000])
+    assert.equal(await post(admin, '/orders/' + repair + '/cancel', { reason: 'Отказ' }), 302)
+    assert.equal(await reprice(repair, '1300'), 422)
   }
 
   {
@@ -1362,6 +1500,334 @@ try {
     }
     await desk.context().close()
   }
+
+  {
+    // Согласование (#67). Новый заказ открывается сразу в нём, введённое сохраняется само, передать в работу можно, когда всё заполнено.
+    const desk = await browser.newPage({ viewport: { width: 1900, height: 900 }, storageState: await admin.context().storageState() })
+    desk.setDefaultTimeout(6500)
+    desk.on('pageerror', console.error)
+    await desk.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort())
+    const sheet = desk.locator('.acard')
+    const stage = sheet.getByRole('combobox', { name: 'Стадия' })
+    const region = title => desk.getByRole('region', { name: title, exact: true })
+    const spot = (title, id) => region(title).locator(`[data-card=order${id}]`)
+    const drag = (id, from, to) => spot(from, id).locator('.bc-title').dragTo(region(to).locator('.cards'))
+    const idOf = async garment => (await queue(admin)).find(o => o.garment === garment)?.id
+    const shut = async () => { await desk.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' }) }
+    // Прямые запросы мастера: ни карточки, ни действий, ни ленты с файлами.
+    let shot = null
+    const hidden = async id => {
+      assert.equal(await byId(master, id), undefined)
+      for (const path of ['/stage', '/meetings', '/handover', '/messages']) {
+        assert.equal(await post(master, '/orders/' + id + path, { from: 'talk', to: 'work', starts_at: '2031-05-01T15:00', mark: 'receive', uuid: randomUUID(), text: 'х' }), 404, path)
+      }
+      for (const path of ['', '/messages', ...shot ? [shot] : []]) assert.equal((await master.request.get(base + '/orders/' + id + path)).status(), 404, path)
+    }
+
+    const name = 'Согласование ' + tag
+    await desk.goto(base + '/orders')
+    for (const page of [desk, master]) assert.equal(await page.locator('.adm-top a[href*="vovsuda.com"]').count(), 0)
+    await desk.getByRole('link', { name: 'Новый заказ' }).click()
+    await sheet.getByText('укажите услугу, изделие, срок, имя клиента, телефон, стоимость').waitFor()
+    await sheet.getByLabel('Изделие').fill(name)
+    await desk.keyboard.press('Tab')
+    await desk.waitForURL(/\/orders\/\d+$/)
+    // Карточка осталась той же: фокус в следующем поле, набранное дописывается.
+    assert.equal(await desk.evaluate(() => document.activeElement.id), 'o-due')
+    await sheet.getByLabel('Стоимость').fill('много')
+    await sheet.getByLabel('Стоимость').blur()
+    await sheet.getByText('Проверьте сумму').waitFor()
+    await sheet.getByLabel('Стоимость').fill('1000')
+    assert.equal(await sheet.getByLabel('Первый этап').inputValue(), '500')
+    await sheet.getByLabel('Имя и фамилия').fill('Тест Договоров')
+    await note(desk, 'Заметки по заказу').fill('Просит скидку ' + tag)
+    await shut()
+    const id = await idOf(name)
+    let order = await byId(admin, id)
+    assert.deepEqual([order.stage, order.customer, order.phone, order.due, order.talk.price, order.talk.deposit, order.talk.missing, order.billing.price, order.history.length],
+      ['talk', 'Тест Договоров', '', null, 100000, 50000, ['service', 'due', 'phone'], 0, 0])
+    await spot('Согласование', id).getByText('Просит скидку ' + tag).waitFor()
+    await hidden(id)
+    assert(!(await source(master, '/orders')).includes(name) && (await source(admin, '/orders')).includes(name))
+    // Не договорились: сразу «Завершённые» без вопросов. Оттуда в работу — только через согласование.
+    await drag(id, 'Согласование', 'Завершённые')
+    await spot('Завершённые', id).waitFor()
+    assert.equal(await spot('Завершённые', id).locator('select').evaluate(node => node.selectedOptions[0].label), 'Отменён')
+    await drag(id, 'Завершённые', 'В работе')
+    await desk.getByText('Укажите услугу: сначала верните заказ в «Согласование»').waitFor()
+    await hidden(id)
+    await drag(id, 'Завершённые', 'Согласование')
+    await spot('Согласование', id).getByRole('link', { name }).click()
+    await sheet.getByLabel('Услуга').selectOption('pattern')
+    await sheet.getByLabel('Телефон', { exact: true }).fill('+70000000047')
+    await sheet.getByLabel('Почта').fill(payerMail)
+    await sheet.getByLabel('Срок').fill('01.07.2031')
+    await sheet.getByRole('button', { name: HAND }).click()
+    await sheet.getByText('Ждём оплату: этап 1').waitFor()
+    order = await byId(admin, id)
+    assert.deepEqual([order.stage, order.talk, order.history.map(h => [h.from_stage, h.to_stage]), order.billing.invoice.amount, order.due],
+      ['prepay', null, [[null, 'prepay']], 50000, '2031-07-01'])
+    assert.deepEqual([(await byId(master, id)).stage, 'talk' in await byId(master, id), 'blocks' in await byId(master, id)], ['prepay', false, false])
+
+    const token = (await master.context().cookies()).find(c => c.name === 'vovsuda_atelier_xsrf_testing')
+    const said = await master.request.post(base + '/orders/' + id + '/messages', { headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token.value) },
+      multipart: { uuid: randomUUID(), text: 'От мастера ' + tag, 'files[0]': { name: 'ткань.png', mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64') } } })
+    shot = (await said.json()).messages[0].files[0].url.split('/orders/' + id)[1]
+    assert.equal((await master.request.get(base + '/orders/' + id + shot)).status(), 200)
+
+    // Вернули в согласование: неоплаченный счёт отозван, клиент видит то же, что у заявки. Ленту видит только администратор.
+    const mine = async () => (await cabinet(payer)).orders.find(o => o.id === id)
+    const talks = async () => (await cabinet(payer)).requests.filter(r => r.id === id && r.sent === null)
+    await stage.selectOption({ label: 'Согласование' })
+    await sheet.getByRole('button', { name: HAND }).waitFor()
+    await sheet.getByRole('region', { name: 'Заметки и фото' }).getByText('От мастера ' + tag).waitFor()
+    assert.equal((await billing(id)).invoice, null)
+    assert.deepEqual([await mine(), await talks()], [undefined, [{ id, garment: name, service: 'pattern', closed: false, talk: true, sent: null }]])
+    const back = await payer.request.get(base + '/kabinet/orders/' + id, { maxRedirects: 0 })
+    assert.deepEqual([back.status(), back.headers().location.endsWith('/atelier/kabinet')], [302, true])
+    await hidden(id)
+    await sheet.getByRole('button', { name: HAND }).click()
+    await sheet.getByText('Ждём оплату: этап 1').waitFor()
+    // Предоплата учтена: после нового согласования с другой ценой заказ сразу в работе. Номер, история и оплата те же.
+    await settle(id)
+    assert.equal((await byId(admin, id)).stage, 'work')
+    const letters = (await byId(admin, id)).notices.length
+    await desk.goto(base + '/orders')
+    await drag(id, 'В работе', 'Согласование')
+    await spot('Согласование', id).getByRole('link', { name }).click()
+    await sheet.getByText('Уже оплачено 500').waitFor()
+    assert.equal(await sheet.getByLabel('Первый этап').evaluate(node => node.readOnly), true)
+    await sheet.getByLabel('Стоимость').fill('1200')
+    await sheet.getByRole('button', { name: HAND }).click()
+    await sheet.getByText('Назначьте примерку, когда').waitFor()
+    order = await byId(admin, id)
+    assert.deepEqual([order.stage, order.billing.price, order.billing.deposit, order.billing.paid, order.notices.length], ['work', 120000, 50000, 50000, letters])
+    assert.deepEqual(order.history.slice(-2).map(h => [h.from_stage, h.to_stage]), [['work', 'talk'], ['talk', 'work']])
+    assert.equal((await queue(admin)).filter(o => o.garment === name).length, 1)
+
+    // Клиент начал платить: переводить нельзя, причина словами.
+    await go(id, 'ready', 'payment')
+    const bill67 = (await billing(id)).invoice
+    assert.equal(bill67.amount, 70000)
+    assert.equal(await post(payer, '/kabinet/orders/' + id + '/pay', { invoice: bill67.id, terms: true }), 302)
+    for (const to of ['talk', 'work']) assert.equal(await post(admin, '/orders/' + id + '/stage', { from: 'payment', to }), 422)
+    assert.match((await byId(admin, id)).blocks.talk, /оплат/i)
+    kassa.finish(kassa.payments.at(-1))
+    assert.equal(await webhook({ id: kassa.payments.at(-1).id }), 200)
+    // Готовое и оплаченное: спрашиваем, выдано или отменено. Выданный заказ администратор открывает снова.
+    await desk.goto(base + '/orders/' + id)
+    await stage.selectOption({ label: 'Завершённые' })
+    const ask = desk.getByRole('dialog', { name: 'Как завершаем заказ?' })
+    assert.deepEqual(await ask.getByRole('button').allTextContents(), ['Изделие выдано', 'Заказ отменён'])
+    await ask.getByRole('button', { name: 'Изделие выдано' }).click()
+    await desk.waitForFunction(() => document.querySelector('.acard select.stage')?.selectedOptions[0].label === 'Выдано')
+    await stage.selectOption({ label: 'В работе' })
+    await until(async () => (await byId(admin, id)).stage === 'work')
+    assert.equal((await byId(admin, id)).handover.state, null)
+    // Заказ в работе: отмена с причиной, из окна можно выйти.
+    await stage.selectOption({ label: 'Завершённые' })
+    const why = desk.getByRole('dialog', { name: 'Почему отменяем заказ?' })
+    await why.getByRole('button', { name: 'Не отменять' }).click()
+    assert.deepEqual([await stage.inputValue(), (await byId(admin, id)).cancelled], ['work', false])
+    await stage.selectOption({ label: 'Завершённые' })
+    await why.getByLabel('Причина отмены').fill('Клиент передумал')
+    await why.getByRole('button', { name: 'Отменить заказ' }).click()
+    await sheet.getByText('Причина: Клиент передумал').waitFor()
+    assert.equal((await mine()).status, 'cancelled')
+
+    // Перенос: колонки остаются на месте и того же цвета, под карточкой только рамка.
+    await desk.goto(base + '/orders')
+    await desk.getByLabel('Поиск').fill(name)
+    const look = () => desk.locator('.col').evaluateAll(list => list.map(node => {
+      const box = node.getBoundingClientRect(), style = getComputedStyle(node), inner = getComputedStyle(node.querySelector('.cards'))
+      return [box.x, box.y, box.width, box.height, style.opacity, style.backgroundColor, inner.backgroundColor, inner.outlineStyle, inner.padding].join()
+    }))
+    const calm = await look()
+    await spot('Завершённые', id).locator('.bc-title').hover()
+    await desk.mouse.down()
+    for (const title of ['Готово к выдаче', 'В работе']) {
+      const box = await region(title).boundingBox()
+      await desk.mouse.move(box.x + 40, box.y + 200, { steps: 6 })
+      await desk.waitForFunction(title => document.querySelector('.col.target')?.getAttribute('aria-label') === title, title)
+      assert.deepEqual([await look(), await desk.locator('.col.target').count(), await region(title).evaluate(node => getComputedStyle(node).outlineWidth)], [calm, 1, '1px'])
+    }
+    await desk.keyboard.press('Escape')
+    await desk.mouse.up()
+    assert.equal(await desk.locator('.col.target').count(), 0)
+    await desk.getByLabel('Поиск').fill('')
+    assert.equal(await desk.getByText('Пусто', { exact: true }).count(), 0)
+
+    // Телефон: карточка согласования не шире экрана. Недописанный заказ остаётся в базе: на нём проверяется откат миграции.
+    assert.equal(await post(admin, '/orders/talk', { uuid: randomUUID(), garment: 'Черновик ' + tag, price: '1,5', phone: 'нет' }), 200)
+    const rough = await byId(admin, await idOf('Черновик ' + tag))
+    assert.deepEqual([rough.talk.price, rough.phone, rough.talk.missing], [150, '', ['service', 'due', 'customer', 'phone']])
+    assert.equal(await post(admin, '/orders/talk', { uuid: randomUUID(), garment: '' }), 200)
+    assert.equal(await post(master, '/orders/talk', { uuid: randomUUID(), garment: 'Мастер' }), 403)
+    for (const width of [1482, 1024, 768, 390, 360]) {
+      await desk.setViewportSize({ width, height: 760 })
+      await desk.goto(base + '/orders/' + rough.id)
+      assert(await desk.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'согласование, ширина ' + width)
+    }
+    await desk.context().close()
+  }
+  {
+    // #70: «Заметки и фото» — лента администратора и мастера в карточке заказа.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
+    const photo = (name = 'рукав.png', buffer = png, mimeType = 'image/png') => ({ name, mimeType, buffer })
+    const make = async (garment, email) => {
+      assert.equal(await post(admin, '/orders', { customer: 'Тест Заметкин', phone: '+70000000070', email, garment, service: 'repair', due: '2031-07-01', price: '1000', deposit: '0' }), 302)
+      return (await queue(admin)).find(o => o.garment === garment).id
+    }
+    const name = 'Заметки ' + tag, id = await make(name, payerMail), other = await make('Другой заказ ' + tag, null)
+    const path = '/orders/' + id + '/messages'
+    const feed = async page => (await (await page.request.get(base + path)).json()).messages
+    const say = async (page, { files = [], uuid = randomUUID(), to = path, ...fields } = {}) => {
+      const token = (await page.context().cookies()).find(c => c.name === 'vovsuda_atelier_xsrf_testing')
+      const multipart = { uuid, ...fields }
+      files.forEach((file, i) => { multipart[`files[${i}]`] = file })
+      return (await page.request.post(base + to, { multipart, maxRedirects: 0,
+        headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token.value) } })).status()
+    }
+    const root = 'storage/app/private/orders'
+    const onDisk = () => existsSync(root) ? readdirSync(root, { recursive: true }).filter(file => file.endsWith('.png')).length : 0
+    const before = onDisk()
+
+    // Телефон мастера: текст в две строки и фото, камера отдельной кнопкой. Двойное нажатие отправляет один раз.
+    const phone = await (await browser.newContext({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true,
+      storageState: await master.context().storageState() })).newPage()
+    phone.setDefaultTimeout(6500)
+    phone.on('pageerror', console.error)
+    await phone.goto(base + '/orders/' + id)
+    const block = page => page.getByRole('region', { name: 'Заметки и фото' })
+    const field = page => block(page).getByLabel('Сообщение', { exact: false }).and(page.locator('textarea'))
+    const submit = page => block(page).getByRole('button', { name: 'Отправить' })
+    assert.equal(await block(phone).getByText('суммы').count(), 0)
+    assert(await submit(phone).isDisabled())
+    assert.deepEqual(await phone.getByLabel('Снимок с камеры').evaluate(node => [node.getAttribute('capture'), node.accept, node.multiple]),
+      ['environment', 'image/jpeg,image/png,image/webp', false])
+    await field(phone).fill('Подкладка тянет\n' + inner)
+    await phone.getByLabel('Фото к сообщению').setInputFiles([photo('мерки.pdf', Buffer.from('%PDF-1.4'), 'application/pdf')])
+    await block(phone).getByText('подходят только JPG, PNG и WebP').waitFor()
+    await phone.getByLabel('Фото к сообщению').setInputFiles([photo(), photo('лишнее.png')])
+    await phone.getByRole('button', { name: 'Убрать лишнее.png' }).click()
+    await phone.getByLabel('Снимок с камеры').setInputFiles([photo('image.png')])
+    assert.equal(await block(phone).locator('.thumbs li').count(), 2)
+    await submit(phone).evaluate(node => { node.click(); node.click(); node.form.requestSubmit() })
+    await block(phone).getByRole('listitem').getByText(inner).waitFor()
+    assert.deepEqual([await field(phone).inputValue(), await block(phone).locator('.thumbs').count()], ['', 0])
+    let list = await feed(master)
+    assert.deepEqual(list.map(m => [m.author, m.mine, m.deleted, m.text, m.files.map(f => f.name)]),
+      [['Мастер (демо)', true, false, 'Подкладка тянет\n' + inner, ['рукав.png', 'image.png']]])
+    assert.equal(onDisk(), before + 2)
+    assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await block(phone).getByRole('button', { name: 'Открыть рукав.png' }).click()
+    await phone.getByRole('dialog', { name: 'рукав.png' }).getByRole('button', { name: 'Закрыть' }).click()
+
+    // Карточка администратора: новое появляется само, набранное остаётся, перед закрытием спрашиваем.
+    const desk = await (await browser.newContext({ viewport: { width: 1482, height: 760 }, locale: 'en-US',
+      storageState: await admin.context().storageState() })).newPage()
+    desk.setDefaultTimeout(6500)
+    desk.on('pageerror', console.error)
+    await desk.clock.install()
+    await desk.goto(base + '/orders/' + id)
+    const item = text => block(desk).getByRole('listitem').filter({ hasText: text })
+    await item(inner).getByText('Мастер (демо)').waitFor()
+    assert.equal(await item(inner).getByRole('button', { name: 'Удалить' }).count(), 0)
+    assert(!/[AP]M|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/.test(await block(desk).innerText()))
+    await block(desk).getByText('мастер видит всё, суммы не пишите').waitFor()
+    await field(desk).fill('Черновик')
+    assert.equal(await say(master, { text: 'Второе' }), 200)
+    await desk.clock.runFor(21000)
+    await item('Второе').waitFor()
+    assert.equal(await field(desk).inputValue(), 'Черновик')
+    desk.once('dialog', dialog => dialog.dismiss())
+    await desk.getByRole('link', { name: 'Закрыть карточку' }).click()
+    assert.equal(desk.url(), base + '/orders/' + id)
+
+    // Связь пропала: текст и фото на месте. Ответ потерялся — сообщение одно, поле очищается само.
+    await desk.getByLabel('Фото к сообщению').setInputFiles([photo('скрин.png')])
+    await desk.route('**/messages', route => route.abort(), { times: 1 })
+    await submit(desk).click()
+    await block(desk).getByText('Не отправилось. Проверьте связь').waitFor()
+    assert.deepEqual([await field(desk).inputValue(), await block(desk).locator('.thumbs li').count(), (await feed(admin)).length], ['Черновик', 1, 2])
+    await desk.route('**/messages', async route => { await route.fetch(); await route.abort() }, { times: 1 })
+    await submit(desk).click()
+    await block(desk).getByText('Не отправилось. Проверьте связь').waitFor()
+    await submit(desk).click()
+    await item('Черновик').waitFor()
+    assert.deepEqual([await field(desk).inputValue(), await block(desk).locator('.thumbs').count(), (await feed(admin)).length], ['', 0, 3])
+    await field(desk).fill('Дошло')
+    await desk.route('**/messages', async route => { await route.fetch(); await route.abort() }, { times: 1 })
+    await submit(desk).click()
+    await block(desk).getByText('Не отправилось. Проверьте связь').waitFor()
+    await desk.clock.runFor(21000)
+    await item('Дошло').waitFor()
+    assert.deepEqual([await field(desk).inputValue(), (await feed(admin)).length], ['', 4])
+
+    // Удаляет только автор и только своё: остаётся отметка, файл стирается.
+    list = await feed(admin)
+    const draft = list.find(m => m.text === 'Черновик'), first = list[0], shot = draft.files[0].url.slice('/atelier'.length)
+    assert.deepEqual([first.mine, first.uuid, draft.author], [false, null, 'Администратор (демо)'])
+    const image = await master.request.get(base + shot)
+    assert.deepEqual([image.status(), image.headers()['content-type'], image.headers()['x-content-type-options'], image.headers()['cache-control'].includes('no-store')],
+      [200, 'image/png', 'nosniff', true])
+    assert.equal((await master.request.get(base + shot.replace('/orders/' + id, '/orders/' + other))).status(), 404)
+    assert.equal(await post(master, path + '/' + draft.id + '/delete', {}), 403)
+    assert.equal(await post(admin, path + '/' + first.id + '/delete', {}), 403)
+    assert.equal(await post(admin, '/orders/' + other + '/messages/' + draft.id + '/delete', {}), 404)
+    assert.equal(onDisk(), before + 3)
+    desk.once('dialog', dialog => dialog.accept())
+    await item('Черновик').getByRole('button', { name: 'Удалить' }).click()
+    await item('Сообщение удалено').waitFor()
+    assert.equal(await post(admin, path + '/' + draft.id + '/delete', {}), 200)
+    assert.equal(onDisk(), before + 2)
+    assert.equal((await admin.request.get(base + shot)).status(), 404)
+    list = await feed(master)
+    assert.deepEqual(list.map(m => [m.text, m.deleted, m.files.length]),
+      [['Подкладка тянет\n' + inner, false, 2], ['Второе', false, 0], [null, true, 0], ['Дошло', false, 0]])
+    assert.deepEqual(Object.keys(list[0]).sort(), ['author', 'created_at', 'deleted', 'files', 'id', 'mine', 'text', 'uuid'])
+
+    // Проверки на сервере: пустое, длинное, лишний, поддельный и неподходящий файл, чужой и повторный ключ.
+    const uuid = randomUUID()
+    for (const bad of [{}, { text: '  ' }, { text: 'я'.repeat(2001) }, { text: 'х', uuid: 'нет' }, { files: Array.from({ length: 6 }, () => photo()) },
+      { files: [photo('photo.png', Buffer.from('<?php echo 1;'))] }, { files: [photo('a.pdf', Buffer.from('%PDF-1.4\n%%EOF\n'), 'application/pdf')] }]) {
+      assert.equal(await say(admin, bad), 422, JSON.stringify(bad).slice(0, 80))
+    }
+    assert.equal(await say(admin, { text: 'я'.repeat(1999) + '\n', uuid }), 200)
+    assert.deepEqual(await Promise.all([say(admin, { text: 'Повтор', uuid }), say(admin, { text: 'Повтор', uuid })]), [200, 200])
+    assert.equal(await say(master, { text: 'Чужой ключ', uuid }), 422)
+    assert.equal((await feed(admin)).length, 5)
+    assert.equal(onDisk(), before + 2)
+    assert.equal((await master.request.post(base + path)).status(), 419)
+
+    // После отмены заказа ленту можно читать и дописывать.
+    assert.equal(await post(admin, '/orders/' + id + '/cancel', { reason: 'Проверка ленты' }), 302)
+    assert.equal(await say(master, { files: [photo()] }), 200)
+    assert.deepEqual((await feed(admin)).at(-1).files.map(f => f.name), ['рукав.png'])
+
+    // Гость и клиент заказа не видят ни ленты, ни файлов.
+    const guest = await browser.newContext(), file = first.files[0].url.slice('/atelier'.length)
+    for (const request of [guest.request, payer.request]) {
+      assert.equal((await request.get(base + path, { headers: { Accept: 'application/json' } })).status(), 401)
+      assert.equal((await request.get(base + file, { maxRedirects: 0 })).status(), 302)
+    }
+    await guest.close()
+    assert((await cabinet(payer)).orders.some(o => o.id === id))
+    for (const url of ['/kabinet', '/kabinet/orders/' + id]) assert(!/inner-|messages|рукав|Заметкин/.test(await (await payer.request.get(base + url)).text()), url)
+    // В данные рабочего места лента не входит: её получает только открытая карточка.
+    assert(!(await (await admin.request.get(base + '/orders/' + id)).text()).includes(inner))
+    assert.equal((await master.request.get(base + '/orders/999999/messages')).status(), 404)
+
+    // Вход закончился: текст остаётся, страница объясняет, что делать.
+    await field(phone).fill('Не терять')
+    await phone.context().clearCookies()
+    await submit(phone).click()
+    await block(phone).getByText('Вход закончился').first().waitFor()
+    assert.equal(await field(phone).inputValue(), 'Не терять')
+    await phone.context().close()
+    await desk.context().close()
+  }
   }
 
   if (part('cabinet')) {
@@ -1430,7 +1896,6 @@ try {
     assert.equal(await bill(id), 302)
     assert.equal(await post(admin, '/orders/' + id + '/invoices', { ...offer, delivery: '0' }), 302)
     const first = (await billing(id)).invoice
-    assert.equal(await post(admin, '/orders/' + id + '/price', { price: '30000', deposit: '15000' }), 422)
     // Без согласия с условиями, по чужому счёту и без входа платёж не создаётся.
     const created = kassa.payments.length
     assert.equal(await post(client, payPath, { invoice: first.id }), 422)
@@ -1525,13 +1990,17 @@ try {
     assert.equal(await post(payer, '/kabinet/orders/' + dropped + '/pay', { invoice: open11 }), 422)
     let gone = await byId(admin, dropped)
     assert.deepEqual([gone.cancelled, gone.moves, gone.billing.invoice, gone.billing.offer, gone.billing.cancel.reason, gone.handover.marks],
-      [true, [], null, null, 'Отказ от ремонта', ['issue', 'receive']])
+      [true, ['talk', 'work', 'fitting', 'ready', 'payment'], null, null, 'Отказ от ремонта', ['issue', 'receive']])
     assert.equal((await cabinet(payer)).orders.find(o => o.id === dropped).status, 'cancelled')
-    assert.equal(await post(admin, '/orders/' + dropped + '/restore', {}), 302)
+    assert.equal(await post(admin, '/orders/' + dropped + '/stage', { from: 'done', to: 'payment' }), 302)
     assert.deepEqual((await byId(admin, dropped)).handover.marks, ['receive'])
     assert.equal(await post(admin, '/orders/' + dropped + '/cancel', { reason: 'Отказ от ремонта' }), 302)
     assert.equal(await post(master, '/orders/' + dropped + '/handover', { mark: 'issue' }), 302)
-    assert.equal(await post(admin, '/orders/' + dropped + '/restore', {}), 422)
+    // Из «Завершённых» администратор возвращает и выданный заказ, мастер — нет.
+    assert.equal(await post(master, '/orders/' + dropped + '/stage', { from: 'done', to: 'work' }), 422)
+    assert.equal(await post(admin, '/orders/' + dropped + '/stage', { from: 'done', to: 'work' }), 302)
+    gone = await byId(admin, dropped)
+    assert.deepEqual([gone.cancelled, gone.handover.state, gone.stage, gone.history.at(-1).from_stage], [false, null, 'work', 'done'])
   }
 
   await client.getByRole('button', { name: 'Подтвердить' }).click()
@@ -1657,7 +2126,7 @@ try {
   assert.deepEqual((await queue(admin)).filter(o => o.garment === 'Прошлый заказ ' + tag).map(o => o.telegram).sort(), [null, 'proshly_nik'].sort())
   // Имя и телефон из прошлых заявок не подставляются, согласие не отмечено.
   assert.deepEqual([await inside.getByLabel('Имя и фамилия').inputValue(), await inside.getByLabel('Телефон').inputValue(), await inside.getByLabel(/Даю согласие/).isChecked()], ['', '', false])
-  assert(!/Клиент Вошедший|000-00-12|\+7000/.test(await (await inside.request.get(base + '/zayavka')).text()))
+  assert(!/Клиент Вошедший|000-00-12|\+7000/.test(await source(inside, '/zayavka')))
   assert(await inside.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   const things = ['своя', 'другая почта', 'истекла', 'сменилась', 'вышли', 'гость'].map(name => 'Вещь ' + name + ' ' + tag)
   await again(things[0])
@@ -1930,12 +2399,13 @@ try {
       kassa.fault = null
       kassa.keys.clear() // Прошли сутки: ключ ЮKassa уже не помнит.
       assert.equal(await back(order.id, '1000'), 422)
-      assert.equal(await post(admin, '/orders/' + order.id + '/restore', {}), 422)
+      assert.equal(await post(admin, '/orders/' + order.id + '/stage', { from: 'done', to: 'work' }), 422)
+      assert.match((await byId(admin, order.id)).blocks.work, /уже был возврат/)
       for (let i = 0; i < 2; i++) await cron()
       assert.deepEqual(kassa.refunds.map(r => r.amount.value), ['17500.00', '12000.00'])
       const returned = await billing(order.id)
-      assert.deepEqual([returned.refunds[0].state, returned.refunds[0].amount, returned.refunds[0].withheld, returned.refundable, returned.can_restore],
-        ['done', 2950000, 500000, 500000, false])
+      assert.deepEqual([returned.refunds[0].state, returned.refunds[0].amount, returned.refunds[0].withheld, returned.refundable],
+        ['done', 2950000, 500000, 500000])
       await sync()
       // Форма повторного возврата спрятана за ссылкой: удержанное не вернуть случайно.
       await open(admin, order.garment)
@@ -1976,7 +2446,9 @@ try {
       assert(!JSON.stringify(seen).includes('admin@'))
       // Ошибочную отмену без возврата можно вернуть, стадия возвращается и в CRM.
       const mistake = await crmOrder('Ошибочная отмена', { phone: crmPhone(7) })
-      for (const action of ['cancel', 'restore']) assert.equal(await post(admin, '/orders/' + mistake.id + '/' + action, { reason: 'Ошибка' }), 302)
+      assert.equal(await post(admin, '/orders/' + mistake.id + '/cancel', { reason: 'Ошибка' }), 302)
+      await sync()
+      assert.equal(await post(admin, '/orders/' + mistake.id + '/stage', { from: 'done', to: 'work' }), 302)
       await sync()
       assert.deepEqual(inCrm(mistake)[0].statuses, ['atelier-work', 'cancel-other', 'atelier-work'])
     }
@@ -2088,6 +2560,23 @@ try {
     const bodyText = qp(mails(billed.email).at(-1)).replace(/\u00a0/g, ' ')
     assert(bodyText.includes(`Мы выставили счёт по заказу № ${billed.id} (${billed.garment}): 100 ₽, вся стоимость.`), bodyText)
     assert(!subjects(order.email).some(s => s.startsWith('Счёт')))
+    // Новая стоимость: несколько правок внутри паузы — одно письмо с последней суммой. Сумма счёта прежняя — письма нет.
+    const reprice = (id, price, deposit = '0') => post(admin, '/orders/' + id + '/price', { price, deposit })
+    for (const price of ['120', '130']) assert.equal(await reprice(billed.id, price), 302)
+    await notify(later())
+    assert.equal(mails(billed.email).length, letters + 2)
+    assert(text(billed.email).includes('130 ₽, вся стоимость.'), text(billed.email))
+    const same = await place('same', { service: 'pattern', price: '300', deposit: '200' })
+    await notify(later())
+    for (const price of ['400', '500']) {
+      assert.equal(await reprice(same.id, price, '200'), 302)
+      await notify(later())
+    }
+    assert.deepEqual(subjects(same.email), ['Заказ № ' + same.id + ' оформлен'])
+    assert.equal(await reprice(same.id, '500', '250'), 302)
+    await notify(later())
+    assert.deepEqual(subjects(same.email).slice(1), ['Счёт по заказу № ' + same.id])
+    assert(text(same.email).includes('250 ₽, этап 1.'), text(same.email))
 
     // Возврат: письмо, когда вернулись все части, с удержанием и расчётом. О повторном — «ещё» и общая сумма.
     const refunded = await place('refund', { service: 'pattern', price: '300', deposit: '200' })
@@ -2256,6 +2745,9 @@ try {
         ['Доставка изделия. Заказ № ' + id, '500.00', 7, 'full_payment']]])
     assert.deepEqual(closings(before).map(r => r.settlements), ['17000.00', '17500.00']
       .map(value => [{ type: 'prepayment', amount: { value, currency: 'RUB' } }]))
+    // Чек «полный расчёт» ушёл: заказ больше не открыть, причина словами (#67).
+    assert.match((await byId(admin, id)).blocks.talk, /полный расчёт/)
+    for (const to of ['talk', 'work']) assert.equal(await post(admin, '/orders/' + id + '/stage', { from: 'done', to }), 422)
     assert.equal(kassa.bodies.at(-1).customer.email, 'chek-' + tag + '@example.test')
     // Отметку вернули и поставили снова: чек уже есть, второй не уходит. Отмена после него возвращает «полный расчёт».
     assert.equal(await unmark(id), 302)
@@ -2323,6 +2815,14 @@ try {
     await ready(whole)
     await settle(whole)
     assert.deepEqual(lines(kassa.bodies.at(-1).receipt), [['Ремонт и подгонка. Заказ № ' + whole, '1000.00', 9, 'full_prepayment']])
+    // Стоимость выросла после оплаты: у доплаты свой чек, прежний не меняется.
+    const dearer = await place('доплата', { service: 'repair', price: '1000', deposit: '0' })
+    await ready(dearer)
+    await settle(dearer)
+    assert.equal(await post(admin, '/orders/' + dearer + '/price', { price: '1200', deposit: '0' }), 302)
+    await settle(dearer)
+    assert.deepEqual(lines(kassa.bodies.at(-1).receipt), [['Ремонт и подгонка. Заказ № ' + dearer, '200.00', 9, 'full_prepayment']])
+    assert.deepEqual(await states(dearer), [['payment', 100000, 'succeeded'], ['payment', 20000, 'succeeded']])
     assert.equal(await post(admin, '/orders/' + whole + '/cancel', { reason: 'Отказ' }), 302)
     assert.equal(await back(whole, '0'), 302)
     assert(!('receipt' in kassa.bodies.at(-1)))
@@ -2383,6 +2883,10 @@ try {
     await admin.goto(base + '/orders')
   }
 
+  // Переписка сотрудников не ушла ни в письма, ни в RetailCRM.
+  await notify(later())
+  assert(!readFileSync(mailLog, 'utf8').includes(inner) && !JSON.stringify([crm.orders, crm.log]).includes(inner))
+
   // Выход завершает сессию на сервере: прежняя cookie не действует, сессия мастера не затронута.
   const adminCookies = await admin.context().cookies()
   await admin.getByText('Выйти').click()
@@ -2394,7 +2898,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log(process.env.ATELIER_PART ? 'OK: часть ' + process.env.ATELIER_PART : 'OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, Russian date field, request form for a signed-in client, expired session, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
+  console.log(process.env.ATELIER_PART ? 'OK: часть ' + process.env.ATELIER_PART : 'OK: health check, admin create, service, stage transitions, order notes and photos, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, Russian date field, request form for a signed-in client, expired session, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

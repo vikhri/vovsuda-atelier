@@ -20,7 +20,7 @@ function next(order: ClientOrder): { need: boolean; text: string }[] {
 const need = (order: ClientOrder) => next(order).some(item => item.need)
 type Row = { key: string; order?: ClientOrder; request?: ClientRequest }
 const orderRows = (test: (order: ClientOrder) => boolean): Row[] => props.orders.filter(test).map(order => ({ key: 'o' + order.id, order }))
-const requestRows = (closed: boolean): Row[] => props.requests.filter(r => r.closed === closed).map(request => ({ key: 'r' + request.id, request }))
+const requestRows = (closed: boolean): Row[] => props.requests.filter(r => r.closed === closed).map(request => ({ key: (request.sent ? 'r' : 'o') + request.id, request }))
 /** Сверху то, что ждёт клиента, затем заявки на рассмотрении и остальные заказы. Завершённое — в истории. */
 const groups = computed(() => [
   [...orderRows(o => !finished(o) && need(o)), ...requestRows(false), ...orderRows(o => !finished(o) && !need(o))],
@@ -64,13 +64,13 @@ const empty = computed(() => !props.orders.length && !props.requests.length)
             <div v-else-if="request" class="oitem">
               <div class="thumb">
                 <img v-if="photo(request)" :src="photo(request)!" alt="" loading="lazy">
-                <span v-else class="label"><span>Заявка</span></span>
+                <span v-else class="label"><span>{{ request.sent ? 'Заявка' : '№ ' + request.id }}</span></span>
               </div>
               <div>
                 <h3 class="oname">{{ request.garment }}</h3>
-                <div class="ometa">Заявка № {{ request.id }} · {{ services[request.service] ?? request.service }} · отправлена {{ day(request.sent) }}</div>
+                <div class="ometa">{{ request.sent ? 'Заявка № ' : '№ ' }}{{ request.id }} · {{ services[request.service] ?? request.service }}{{ request.sent ? ' · отправлена ' + day(request.sent) : '' }}</div>
                 <div v-if="request.closed" class="onext">Заказ не оформлен. Если вопрос ещё актуален, позвоните: <a :href="TEL">{{ PHONE }}</a>.</div>
-                <div v-else class="onext">{{ request.talk ? 'Обсуждаем с вами детали, сроки и стоимость.' : 'Позвоним, чтобы обсудить детали, сроки и стоимость.' }} Когда оформим заказ, он появится здесь.</div>
+                <div v-else class="onext">{{ request.talk ? 'Обсуждаем с вами детали, сроки и стоимость.' : 'Позвоним, чтобы обсудить детали, сроки и стоимость.' }}{{ request.sent ? ' Когда оформим заказ, он появится здесь.' : '' }}</div>
               </div>
               <span class="tag" :class="{ light: request.closed }">{{ request.closed ? 'Заявка закрыта' : request.talk ? 'Согласуем детали' : 'Заявка на рассмотрении' }}</span>
             </div>

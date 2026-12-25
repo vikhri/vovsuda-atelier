@@ -3,8 +3,8 @@ import type { IconName } from './Icon.vue'
 
 /** Блоки карточки. */
 export const BLOCKS = {
-  stage: 'Стадия', task: 'Задание', meet: 'Примерки', client: 'Клиент', pay: 'Оплата', hand: 'Получение',
-  letters: 'Письма клиенту', crm: 'RetailCRM',
+  stage: 'Стадия', task: 'Задание', notes: 'Комментарий мастеру', admin_notes: 'Заметки по заказу', feed: 'Заметки и фото',
+  meet: 'Примерки', client: 'Клиент', pay: 'Оплата', hand: 'Получение', letters: 'Письма клиенту', crm: 'RetailCRM',
 }
 export type Block = keyof typeof BLOCKS
 /** Действие, которое нужно сделать сейчас. Его кнопка одна на карточке закрашена. */
@@ -20,6 +20,12 @@ export const openMeeting = (order: Order) => order.meetings.find(m => ['proposed
 const today = () => new Date().toLocaleDateString('sv')
 /** День примерки наступил: можно отмечать, состоялась ли она. */
 export const arrived = (meeting: Meeting) => meeting.starts_at.slice(0, 10) <= today()
+
+/** На согласовании важнее всего последняя договорённость: первая строка заметок. */
+export function talking(notes?: string | null) {
+  const line = notes?.trim().split('\n')[0]
+  return !line ? 'Согласовать детали' : line.length > 80 ? line.slice(0, 80) + '…' : line
+}
 
 /**
  * Что сейчас нужно по заказу: завершённый заказ, затем незакрытая примерка, затем оплата, вещь и выдача, затем работа по стадии.
@@ -40,6 +46,7 @@ export function step(order: Order, titles: Titles): Step {
   if (handover.state === 'sent') return make('Изделие в доставке', 'Отметьте, когда клиент его получит', 'hand', 'deliver', 'Отметить доставку', 'out')
   if (handover.state) return make('Заказ закончен', '')
 
+  if (order.talk) return make('Согласование', '', null, null, talking(order.admin_notes), 'chat')
   const held = heldMeeting(order)
   if (held) return make('Запишите итог: ' + lower(meetingTitle(held)), 'Правки и что делать дальше', 'meet', 'outcome', 'Записать итог примерки', 'alert', true)
   const open = openMeeting(order)

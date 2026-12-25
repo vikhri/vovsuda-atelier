@@ -26,19 +26,15 @@ class OrderController
 
     public function show(Request $request, int $id): Response
     {
-        abort_unless(DB::table('orders')->where('id', $id)->exists(), 404);
+        abort_unless(Orders::for($request->user())->where('id', $id)->exists(), 404);
         return $this->desk($request, ['kind' => 'order', 'id' => $id]);
     }
 
-    /** Новый заказ: пустой или по заявке. Обработанная заявка открывается сама. */
-    public function create(Request $request)
+    /** Новый заказ сразу на согласовании. Пока ничего не введено, его нет: uuid не даст сохранить один заказ дважды. */
+    public function create(Request $request): Response
     {
         abort_unless($request->user()->isAdmin(), 403);
-        $source = (int) $request->query('request');
-        if ($source && !in_array(DB::table('order_requests')->where('id', $source)->value('status'), RequestController::OPEN, true)) {
-            return redirect('/atelier/requests/'.$source);
-        }
-        return $this->desk($request, ['kind' => 'new', 'id' => $source ?: null]);
+        return $this->desk($request, ['kind' => 'new', 'id' => null, 'uuid' => Str::uuid()->toString()]);
     }
 
     /** Заявка. Принятая ведёт в свой заказ. */
@@ -55,16 +51,15 @@ class OrderController
     private function desk(Request $request, ?array $card = null): Response
     {
         $admin = $request->user()->isAdmin();
-        abort_unless($admin || $request->user()->role === 'master', 403);
 
-        $query = DB::table('orders')
+        $query = Orders::for($request->user())
             ->select('id', 'customer', 'phone', 'garment', 'service', 'stage', 'due', 'notes',
                 'handover_method', 'handover_state', 'inbound_state', 'cancelled_at', 'price', 'deposit', 'delivery_price')
             ->orderBy('due')->orderByDesc('id');
 
         if ($admin) {
             // Почта — ключ кабинета клиентки. Её, ник и «Заметки по заказу» мастеру не передаём.
-            $query->addSelect('shipment', 'email', 'no_telegram', 'telegram', 'admin_notes');
+            $query->addSelect('shipment', 'email', 'no_telegram', 'telegram', 'admin_notes', 'uuid', 'draft');
         }
         $orders = $query->get();
         $payments = DB::table('payments')->orderBy('created_at')
@@ -97,9 +92,11 @@ class OrderController
             $settled = Billing::settled($order, $paid);
             $changes = $history->get($order->id, collect());
             $own = $meetings->get($order->id, collect());
-            $order->moves = $frozen ? [] : Workflow::moves($order, $paid, $own, $admin);
+            if (!$admin) {
+                $order->moves = $frozen ? [] : Workflow::moves($order, $paid, $own);
+            }
             // Работа идёт, а первый этап не оплачен. Мастеру — только сам факт.
-            $order->unprepaid = !$frozen && $order->stage !== 'prepay' && Billing::unprepaid($order, $paid);
+            $order->unprepaid = !$frozen && !in_array($order->stage, [Talk::STAGE, 'prepay'], true) && Billing::unprepaid($order, $paid);
             $order->frozen = $frozen;
             $order->history = $changes->map(fn ($change) => [
                 'from_stage' => $change->from_stage, 'to_stage' => $change->to_stage,
@@ -116,7 +113,7 @@ class OrderController
                     'outcome_author' => $meeting->outcome_author, 'outcome_at' => $meeting->outcome_at,
                     'actions' => $frozen ? [] : Fittings::actions($meeting->status),
                     'decisions' => !$frozen && $meeting->status === 'held' && $meeting->outcome === null
-                        ? Fittings::decisions($order->stage) : [],
+                        ? Fittings::decisions($order->stage, $admin) : [],
                     'history' => $meetingChanges->get($meeting->id, collect())->map(fn ($change) => [
                         'from' => $change->from_status, 'to' => $change->to_status, 'starts_at' => $change->starts_at,
                         'note' => $change->note, 'author' => $change->by_client ? 'клиент' : $change->author,
@@ -151,10 +148,23 @@ class OrderController
             ] + ($admin ? ['shipment' => $order->shipment] : []);
             $order->cancelled = $order->cancelled_at !== null;
             if ($admin) {
-                $order->billing = Billing::view($order, $payments->get($order->id, collect()), $calc($order->id));
+                $loaded = $calc($order->id);
+                $order->billing = Billing::view($order, $payments->get($order->id, collect()), $loaded);
+                $order->talk = null;
+                // Отменённый заказ, который раньше был в работе, показываем с условиями, на которых его передали.
+                if ($order->stage === Talk::STAGE && !($order->cancelled && Talk::agreed($order))) {
+                    $fields = Talk::fields($order);
+                    $order->talk = ['uuid' => $order->uuid] + self::terms($fields);
+                    foreach (self::shown($fields) as $key => $value) {
+                        $order->{$key} = $value;
+                    }
+                }
+                foreach (Workflow::targets($order->stage === Talk::STAGE ? Talk::preview($order) : $order, Billing::facts($loaded, $paid)) as $key => $value) {
+                    $order->{$key} = $value;
+                }
             }
             unset($order->handover_method, $order->handover_state, $order->inbound_state, $order->shipment,
-                $order->cancelled_at, $order->price, $order->deposit, $order->delivery_price);
+                $order->cancelled_at, $order->price, $order->deposit, $order->delivery_price, $order->uuid, $order->draft);
         }
         // Вложения и референс из заявки видны в карточке заказа обеим ролям.
         $sources = DB::table('order_requests')->whereNotNull('order_id')->get(['id', 'order_id', 'reference_url'])->keyBy('order_id');
@@ -170,8 +180,16 @@ class OrderController
                 ->join('employees', 'employees.id', '=', 'order_email_changes.created_by')
                 ->select('order_id', 'from_value', 'to_value', 'employees.email as author', 'order_email_changes.created_at')
                 ->orderBy('order_email_changes.id')->get()->groupBy('order_id');
+            $prices = DB::table('order_price_changes')
+                ->join('employees', 'employees.id', '=', 'order_price_changes.created_by')
+                ->select('order_price_changes.*', 'employees.email as author')
+                ->orderBy('order_price_changes.id')->get()->groupBy('order_id');
             $notices = Notices::journal('order_id');
             foreach ($orders as $order) {
+                $order->price_history = $prices->get($order->id, collect())->map(fn ($change) => [
+                    'price' => [$change->from_price, $change->to_price], 'deposit' => [$change->from_deposit, $change->to_deposit],
+                    'author' => $change->author, 'created_at' => $change->created_at,
+                ])->values();
                 $order->no_telegram = (bool) $order->no_telegram;
                 $order->notices = $notices->get($order->id, collect());
                 $order->email_history = $emails->get($order->id, collect())->map(fn ($change) => [
@@ -217,6 +235,20 @@ class OrderController
         ])->values()->all();
     }
 
+    /** Цена и недостающее, пока заказ согласовывают. */
+    private static function terms(array $fields): array
+    {
+        return ['price' => $fields['price'], 'deposit' => $fields['deposit'], 'missing' => Talk::missing($fields)];
+    }
+
+    /** Остальные поля согласования: карточка и доска показывают то, о чём договариваются, а не прежние условия. */
+    private static function shown(array $fields): array
+    {
+        $text = ['customer' => 0, 'phone' => 0, 'service' => 0, 'garment' => 0];
+        return array_map(strval(...), array_intersect_key($fields, $text))
+            + ['email' => $fields['email'], 'telegram' => $fields['telegram'], 'due' => $fields['due'], 'no_telegram' => $fields['no_telegram']];
+    }
+
     /** Новые заявки и согласование, последние сверху, затем 20 последних закрытых и открытая сейчас. */
     private static function requests(?int $opened): array
     {
@@ -231,106 +263,69 @@ class OrderController
 
         return $rows->map(fn ($row) => [
             'id' => $row->id, 'status' => $row->status, 'created_at' => $row->created_at,
-            'customer' => $row->customer, 'phone' => $row->phone, 'email' => $row->email,
-            'service' => $row->service, 'garment' => $row->garment, 'desired_date' => $row->desired_date,
+            ...self::shown($fields = Talk::fields($row)), 'talk' => self::terms($fields),
+            'closed_at' => $row->status === 'closed' ? $row->handled_at : null,
             'wishes' => $row->wishes, 'reference_url' => $row->reference_url, 'heard_from' => $row->heard_from,
             'utm' => array_filter(['source' => $row->utm_source, 'medium' => $row->utm_medium,
                 'campaign' => $row->utm_campaign, 'content' => $row->utm_content, 'term' => $row->utm_term]),
             'consent_pd_at' => $row->consent_pd_at, 'consent_pd_version' => $row->consent_pd_version,
             'consent_marketing_at' => $row->consent_marketing_at,
-            'no_telegram' => (bool) $row->no_telegram, 'telegram' => $row->telegram,
             'notes' => $row->notes, 'admin_notes' => $row->admin_notes,
             'notices' => $notices->get($row->id, collect()),
             'files' => self::files($files->get($row->id, collect())),
         ])->values()->all();
     }
 
+    /** Заказ, который не нужно согласовывать: все поля известны, он сразу уходит в работу. */
     public function store(Request $request)
     {
         abort_unless($request->user()->isAdmin(), 403);
-        $data = $request->validate([
-            'customer' => 'required|string|max:120',
-            'phone' => ['required', 'string', 'regex:/^\+?[\d ()-]{7,24}$/D', 'regex:/^(?:\D*\d){7,15}\D*$/D'],
-            'email' => 'nullable|email|max:255',
-            'garment' => 'required|string|max:150',
-            'service' => ['required', 'string', Rule::in(array_keys(Workflow::SERVICES))],
-            'notes' => 'nullable|string|max:2000',
-            'admin_notes' => 'nullable|string|max:2000',
-            'due' => 'required|date_format:Y-m-d',
-            'price' => self::MONEY,
-            'deposit' => self::MONEY,
-            'no_telegram' => 'boolean',
-            'telegram' => Telegram::RULES,
-            'request_id' => 'nullable|integer|min:1',
-        ]);
-        $requestId = $data['request_id'] ?? null;
-        unset($data['request_id']);
-        $data['email'] = isset($data['email']) ? ClientCodes::normalize($data['email']) : null;
-        $data['telegram'] = Telegram::nick($data['telegram'] ?? null);
-        $data['price'] = self::kopecks($data['price']);
-        $data['deposit'] = self::kopecks($data['deposit']);
-        if ($data['service'] === 'repair') {
-            $data['deposit'] = 0; // Ремонт оплачивается целиком, когда вещь готова.
-        }
-        Billing::checkStages($data['service'], $data['price'], $data['deposit']);
-
-        $orderId = DB::transaction(function () use ($request, $data, $requestId) {
-            // Заказ из заявки: она новая или на согласовании, иначе её уже приняли или закрыли.
-            if ($requestId) {
-                $source = DB::table('order_requests')->lockForUpdate()->find($requestId);
-                abort_unless($source, 404);
-                if (!in_array($source->status, RequestController::OPEN, true)) {
-                    Orders::reject('request_id', 'Заявка уже обработана, обновите страницу');
-                }
-            }
-            $uuid = Str::uuid()->toString();
-            $stage = Workflow::first($data['service']);
-            $id = DB::table('orders')->insertGetId($data + [
-                'uuid' => $uuid,
-                'stage' => $stage,
-                // Вещь в ремонт ещё нужно получить от клиентки.
-                'inbound_state' => $data['service'] === 'repair' ? 'waiting' : null,
-                'created_by' => $request->user()->id,
-                'created_at' => now(),
-            ]);
-            DB::table('order_stage_changes')->insert([
-                'order_id' => $id, 'from_stage' => null, 'to_stage' => $stage,
-                'created_by' => $request->user()->id, 'created_at' => now(),
-            ]);
-            CrmSync::order($id, $uuid, $stage);
-            // Письмо о заказе раньше счёта: у пошива первый счёт входит в него, см. Notices::invoice.
-            Notices::order($id, $stage === 'prepay');
-            Billing::auto(Orders::lock($id), $request->user()->id);
-            if ($requestId) {
-                DB::table('order_requests')->where('id', $requestId)->update([
-                    'status' => 'accepted', 'order_id' => $id,
-                    'handled_by' => $request->user()->id, 'handled_at' => now(),
-                ]);
-            }
-            return $id;
+        $fields = Talk::full($request);
+        $notes = array_map(fn ($text) => $text ?: null, self::noteFields($request));
+        $id = DB::transaction(function () use ($request, $fields, $notes) {
+            $order = Talk::create($fields, $request->user()->id, $notes);
+            Talk::agree($order, $request->user()->id);
+            return $order->id;
         });
-        return redirect('/atelier/orders/'.$orderId);
+        return redirect('/atelier/orders/'.$id);
     }
 
-    /** Почта для кабинета клиентки. Смена сразу меняет, кто видит заказ, и пишется в историю. */
+    /** Сохранить введённое на согласовании. Первое сохранение нового заказа его создаёт. Ответ — для resources/draft.ts. */
+    public function talk(Request $request)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $uuid = $request->validate(['uuid' => 'required|uuid'])['uuid'];
+        [$fields, $errors] = Talk::sift($request);
+        $notes = self::noteFields($request); // Записи нового заказа тоже могут появиться первыми.
+
+        $id = DB::transaction(function () use ($request, $uuid, $fields, $notes) {
+            $order = DB::table('orders')->where('uuid', $uuid)->lockForUpdate()->first();
+            if (!$order) {
+                return array_filter($fields + $notes) ? Talk::create($fields, $request->user()->id, ['uuid' => $uuid] + $notes)->id : null;
+            }
+            if ($order->stage !== Talk::STAGE || $order->cancelled_at !== null) {
+                Orders::reject('stage', 'Заказ уже не на согласовании, обновите страницу');
+            }
+            Talk::save('orders', $order, $fields);
+            if ($notes) {
+                DB::table('orders')->where('id', $order->id)->update($notes);
+            }
+            return $order->id;
+        });
+        return response()->json(['id' => $id, 'errors' => (object) $errors]);
+    }
+
+    /** Почта для кабинета клиента. */
     public function email(Request $request, int $id)
     {
         abort_unless($request->user()->isAdmin(), 403);
         $email = $request->validate(['email' => 'nullable|email|max:255'])['email'] ?? null;
-        $email = $email === null ? null : ClientCodes::normalize($email);
 
         DB::transaction(function () use ($request, $id, $email) {
             $order = Orders::lock($id);
-            if ($order->email === $email) {
-                return; // Повтор не создаёт запись.
-            }
-            DB::table('orders')->where('id', $id)->update(['email' => $email]);
-            DB::table('order_email_changes')->insert([
-                'order_id' => $id, 'from_value' => $order->email, 'to_value' => $email,
-                'created_by' => $request->user()->id, 'created_at' => now(),
-            ]);
-            if ($order->email === null) {
-                $order->email = $email;
+            $waited = $order->email === null;
+            Orders::setEmail($order, $email === null ? null : ClientCodes::normalize($email), $request->user()->id);
+            if ($waited) {
                 Billing::auto($order, $request->user()->id); // Счёт ждал почту.
             }
         });
@@ -352,60 +347,61 @@ class OrderController
     {
         abort_unless($request->user()->isAdmin(), 403);
         abort_unless(DB::table('orders')->where('id', $id)->exists(), 404);
-        DB::table('orders')->where('id', $id)->update(self::noteFields($request));
-        return redirect('/atelier/orders/'.$id);
+        if ($notes = self::noteFields($request)) {
+            DB::table('orders')->where('id', $id)->update($notes);
+        }
+        return response()->noContent();
     }
 
-    /** @return array{notes:?string,admin_notes:?string} */
+    /** Присланные записи: каждая сохраняется отдельно. */
     public static function noteFields(Request $request): array
     {
-        $data = $request->validate(['notes' => 'nullable|string|max:2000', 'admin_notes' => 'nullable|string|max:2000']);
-        return ['notes' => $data['notes'] ?? null, 'admin_notes' => $data['admin_notes'] ?? null];
+        return $request->validate(['notes' => 'sometimes|nullable|string|max:2000', 'admin_notes' => 'sometimes|nullable|string|max:2000']);
     }
 
     public function stage(Request $request, int $id)
     {
         abort_unless($request->user()->canMoveStages(), 403);
-        $stages = array_keys(Workflow::STAGES);
+        $stages = [Talk::STAGE, ...array_keys(Workflow::STAGES)];
         $data = $request->validate([
-            'from' => ['required', 'string', Rule::in($stages)],
-            'to' => ['required', 'string', Rule::in($stages)],
+            'from' => ['required', 'string', Rule::in([...$stages, Workflow::DONE])],
+            'to' => ['required', 'string', Rule::in([...$stages, Talk::AGREED])],
             // Цену доставки вносит администратор, когда выставляет последний счёт.
             'delivery' => ['nullable', ...array_slice(self::MONEY, 1)],
         ]);
 
         DB::transaction(function () use ($request, $id, $data) {
-            $order = Orders::lock($id);
-            if ($order->stage === $data['to']) {
+            ['from' => $from, 'to' => $to] = $data;
+            $user = $request->user();
+            $order = Orders::lock($id, $user);
+            $place = Orders::place($order);
+            if ($place === $to) {
                 return; // Повтор того же перехода не создаёт новую запись.
             }
-            if (Orders::closed($order)) {
+            if (!$user->isAdmin() && Orders::closed($order)) {
                 Orders::reject('to', 'Заказ закрыт: изделие выдано или заказ отменён');
             }
-            if ($order->stage !== $data['from']) {
+            if ($place !== $from || ($to === Talk::AGREED && $from !== Talk::STAGE)) {
                 Orders::reject('to', 'Стадия уже изменена, обновите страницу');
             }
-            $paid = Billing::paid($id);
-            if (!in_array($data['to'], Workflow::moves($order, $paid, Orders::meetings($id), $request->user()->isAdmin()), true)) {
-                Orders::reject('to', 'Сейчас в эту стадию перевести нельзя');
-            }
-            if ($data['to'] === 'payment' && $order->handover_method === 'delivery') {
-                if (!isset($data['delivery'])) {
-                    Orders::reject('delivery', 'Укажите стоимость доставки');
+            if (!$user->isAdmin()) {
+                if (!in_array($to, Workflow::moves($order, Billing::paid($id), Orders::meetings($id)), true)) {
+                    Orders::reject('to', 'Сейчас в эту стадию перевести нельзя');
                 }
-                Billing::ensureIdle($id, 'to');
-                Billing::setDelivery($order, max(self::kopecks($data['delivery']), $paid - $order->price, 0));
-                if (Billing::balance($order, $paid) <= 0) {
-                    Orders::reject('delivery', 'Доплачивать нечего, вещь можно отправлять');
-                }
+                Orders::move($order, $to, $user->id);
+                return;
             }
-            Orders::move($order, $data['to'], $request->user()->id);
+            $shown = $order->stage === Talk::STAGE ? Talk::preview($order) : $order;
+            if ($why = Workflow::block($shown, $to, Billing::facts(Billing::load([$order])($id), Billing::paid($id)))) {
+                Orders::reject('to', $why);
+            }
+            Orders::shift($order, $to, $user->id, $data['delivery'] ?? null);
         });
         return self::home($request, $id);
     }
 
     /** Стадию меняют и с доски: тогда карточка не открывается. */
-    private static function home(Request $request, int $id)
+    public static function home(Request $request, int $id)
     {
         return redirect('/atelier/orders'.($request->boolean('board') ? '' : '/'.$id));
     }
