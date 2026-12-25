@@ -139,6 +139,30 @@ span.stage { display:flex; align-items:center; border:0 }
 .menu [aria-checked=true] { box-shadow:inset 0 0 0 2px var(--taupe) }
 .menu :focus-visible { outline-offset:-2px }
 
+/* Поле даты и календарь (DateField.vue). Календарь — та же панель, что у меню. */
+.date { position:relative; min-width:0 }
+.date .input { padding-right:52px }
+.date > button { position:absolute; top:1px; right:1px; bottom:1px; width:46px; display:grid; place-items:center; padding:0; border:0; background:none; color:var(--ink-2); cursor:pointer }
+.date > button:hover { color:var(--ink) }
+.date > button:focus-visible { outline-offset:-3px }
+.cal { width:328px; min-width:0; padding:var(--s3) }
+.cal button { display:grid; place-items:center; min-height:44px; padding:0; border:0; background:none; color:var(--ink); font:inherit; cursor:pointer }
+.cal button:hover { background:var(--field) }
+.cal-head { display:grid; grid-template-columns:44px 1fr 44px; align-items:center; text-align:center }
+.cal-head b { font-weight:500 }
+.cal-head b::first-letter { text-transform:uppercase }
+.cal-head button:first-child .icon { rotate:90deg }
+.cal-head button:last-child .icon { rotate:-90deg }
+.cal button:is(:disabled,[aria-disabled=true]) { color:#b5afa8; background:none; cursor:default }
+.cal-row { display:grid; grid-template-columns:repeat(7,1fr); min-height:44px }
+.cal-row:first-child { min-height:28px; font-size:13px; text-align:center; color:var(--ink-2) }
+.cal-row button { width:100% }
+.cal [aria-current=date] { font-weight:500; text-decoration:underline; text-underline-offset:.3em }
+.cal .cal-row [aria-selected=true] button { background:var(--taupe); color:#fff }
+.cal-foot { display:flex; justify-content:space-between; border-top:1px solid var(--line); padding-top:var(--s1) }
+.cal-foot button { padding:0 var(--s3); font-size:15px }
+.cal-foot button:last-child { margin-left:auto }
+
 /* Сообщение внизу экрана */
 .toast { position:fixed; z-index:50; left:50%; bottom:var(--s5); translate:-50% 0; display:flex; align-items:center; gap:var(--s4); width:max-content; max-width:min(620px,calc(100vw - 24px)); padding:var(--s2) var(--s2) var(--s2) var(--s4); background:#2f2b27; color:#fff; font-size:15px; box-shadow:0 10px 32px rgba(40,34,28,.28); animation:rise .28s var(--ease) }
 .toast.bad { background:var(--alert) }
@@ -367,6 +391,9 @@ summary .tag { justify-self:end }
 .tagrows .tagrow:last-child { border-bottom:1px dashed var(--stitch) }
 .label-val.empty { color:var(--on-taupe-2) }
 .tag-foot { margin-top:auto; font-size:14px; color:var(--on-taupe-2) }
+.req .link { padding:0; font-size:14px; color:var(--ink-2) }
+.req .notice:focus { outline:none }
+.account { padding-top:2px; overflow-wrap:anywhere }
 .drop { border:1px dashed var(--line-strong); padding:var(--s5); display:grid; gap:var(--s2); justify-items:start; transition:border-color .15s var(--ease),background-color .15s var(--ease) }
 .drop.over { border-color:var(--taupe); background:#faf9f7 }
 .drop p { color:var(--ink-2); font-size:14px }
@@ -507,6 +534,7 @@ a.oitem:hover .oname { text-decoration:underline; text-underline-offset:.22em; t
   .adm .nowbox .btn { width:100% }
   .menu-back { background:rgba(47,43,39,.5) }
   .menu { left:0; right:0; top:auto; bottom:0; max-width:none; max-height:84svh; gap:var(--s2); padding:var(--s4) var(--s4) max(var(--s5),env(safe-area-inset-bottom)); border:0; animation:sheet .26s var(--ease) }
+  .cal { width:auto }
   .menu-title { font-size:18px; font-weight:500; color:var(--ink); text-align:center; padding-bottom:var(--s2) }
   .menu .st { min-height:52px; font-size:16px; padding-left:var(--s4) }
   .menu-item { min-height:52px; font-size:16px; padding-inline:var(--s4) }

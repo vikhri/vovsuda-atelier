@@ -40,7 +40,7 @@ class RequestController
     private const CLOSED_DAYS = 30;
     private const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 
-    public function form(): Response
+    public function form(Request $request): Response
     {
         return Inertia::render('Apply', [
             'services' => Workflow::SERVICES,
@@ -48,6 +48,8 @@ class RequestController
             'policy' => self::POLICY_URL,
             'started' => Crypt::encryptString((string) time()),
             'uuid' => Str::uuid()->toString(),
+            'account' => $request->session()->get(ClientController::SESSION),
+            'today' => self::today(),
             'stand' => app()->environment('staging'),
             'limits' => ['files' => self::MAX_FILES, 'mb' => self::MAX_KB / 1024],
         ]);
@@ -60,16 +62,18 @@ class RequestController
             'service' => ['required', 'string', Rule::in(array_keys(Workflow::SERVICES))],
             'customer' => 'required|string|max:120',
             'phone' => ['required', 'string', 'regex:'.self::PHONE],
-            // Почта обязательна: по ней клиентка входит в кабинет заказа.
-            'email' => 'required|email|max:255',
+            // Почта обязательна: по ней клиентка входит в кабинет заказа. Вошедшему форма показывает почту кабинета (account),
+            // и заявка идёт на неё: почту и ответ про Telegram из формы тогда не берём.
+            'account' => 'nullable|string|max:255',
+            'email' => 'exclude_with:account|required|email|max:255',
             'garment' => 'required|string|max:150',
-            'desired_date' => 'nullable|date_format:Y-m-d|after_or_equal:today',
+            'desired_date' => 'nullable|date_format:Y-m-d|after_or_equal:'.self::today(),
             'wishes' => 'nullable|string|max:2000',
             'reference_url' => 'nullable|url:http,https|max:500',
             'heard_from' => ['nullable', 'string', Rule::in(array_keys(self::HEARD))],
             'consent_pd' => 'accepted',
             'consent_marketing' => 'boolean',
-            'no_telegram' => 'boolean',
+            'no_telegram' => 'exclude_with:account|boolean',
             'files' => 'nullable|array|max:'.self::MAX_FILES,
             // Тип проверяется и по расширению, и по содержимому файла.
             'files.*' => ['file', 'max:'.self::MAX_KB, 'mimes:jpg,jpeg,png,webp,pdf',
@@ -80,7 +84,7 @@ class RequestController
 
         $started = rescue(fn () => (int) Crypt::decryptString($data['started']), 0, false);
         if ($started < time() - 86400) {
-            Orders::reject('started', 'Страница устарела, обновите её и отправьте заявку ещё раз');
+            Orders::reject('started', 'Страница была открыта больше суток. Нажмите «Отправить заявку» ещё раз');
         }
         // Ловушка для ботов: ответ как при успехе, заявка не сохраняется.
         if (($data['website'] ?? '') !== '' || time() - $started < self::MIN_SECONDS) {
@@ -89,18 +93,25 @@ class RequestController
         if ($id = DB::table('order_requests')->where('uuid', $data['uuid'])->value('id')) {
             return $this->accepted($id); // Повтор той же отправки.
         }
+        $account = $data['account'] ?? null;
+        // Вышли из кабинета или вошли с другой почтой, пока форма была открыта: без ведома клиента почту не меняем.
+        if ($account !== null && $account !== $request->session()->get(ClientController::SESSION)) {
+            Orders::reject('account', 'Вход в кабинет изменился, проверьте почту и отправьте заявку ещё раз');
+        }
+        $email = $account ?? ClientCodes::normalize($data['email']);
+        $noTelegram = $account !== null ? self::noTelegram($account) : $data['no_telegram'] ?? false;
 
         $stored = [];
         try {
-            $id = DB::transaction(function () use ($request, $data, &$stored) {
+            $id = DB::transaction(function () use ($request, $data, $email, $noTelegram, &$stored) {
                 $id = DB::table('order_requests')->insertGetId([
                     'uuid' => $data['uuid'], 'customer' => $data['customer'], 'phone' => $data['phone'],
-                    'email' => ClientCodes::normalize($data['email']), 'service' => $data['service'], 'garment' => $data['garment'],
+                    'email' => $email, 'service' => $data['service'], 'garment' => $data['garment'],
                     'desired_date' => $data['desired_date'] ?? null, 'wishes' => $data['wishes'] ?? null,
                     'reference_url' => $data['reference_url'] ?? null, 'heard_from' => $data['heard_from'] ?? null,
                     'consent_pd_at' => now(), 'consent_pd_version' => self::PD_VERSION,
                     'consent_marketing_at' => ($data['consent_marketing'] ?? false) ? now() : null,
-                    'no_telegram' => $data['no_telegram'] ?? false,
+                    'no_telegram' => $noTelegram,
                     'status' => 'new', 'created_at' => now(),
                 ] + array_map(fn ($key) => $data[$key] ?? null, array_combine(self::UTM, self::UTM)));
                 foreach ($request->file('files', []) as $file) {
@@ -128,6 +139,20 @@ class RequestController
         return $this->accepted($id);
     }
 
+    /** День в ателье: в полночь по Москве на сервере ещё вчера. */
+    private static function today(): string
+    {
+        return now('Europe/Moscow')->toDateString();
+    }
+
+    /** Последний ответ про Telegram с этой почтой, из заказа или заявки. Ответа нет — писать можно, как без отметки в форме. */
+    private static function noTelegram(string $email): bool
+    {
+        $last = fn (string $table) => DB::table($table)->where('email', $email)->orderByDesc('created_at')->orderByDesc('id')
+            ->first(['no_telegram', 'created_at']);
+        return (bool) collect([$last('orders'), $last('order_requests')])->filter()->sortByDesc('created_at')->first()?->no_telegram;
+    }
+
     private function accepted(int $id)
     {
         return redirect('/atelier/zayavka/prinyata')->with('request_number', $id);
@@ -147,6 +172,7 @@ class RequestController
                 'files' => DB::table('order_request_files')->where('request_id', $id)->count(),
             ] : null,
             'email' => $row?->email,
+            'account' => $request->session()->get(ClientController::SESSION),
             'stand' => app()->environment('staging'),
         ]);
     }
