@@ -3,7 +3,7 @@ import type { IconName } from './Icon.vue'
 
 /** Блоки карточки. */
 export const BLOCKS = {
-  stage: 'Стадия', task: 'Задание', meet: 'Примерки', client: 'Клиент', pay: 'Оплата', hand: 'Получение',
+  stage: 'Стадия', task: 'Задание', feed: 'Заметки и фото', meet: 'Примерки', client: 'Клиент', pay: 'Оплата', hand: 'Получение',
   letters: 'Письма клиенту', crm: 'RetailCRM',
 }
 export type Block = keyof typeof BLOCKS

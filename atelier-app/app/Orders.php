@@ -2,12 +2,23 @@
 
 namespace App;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /** Общие операции над заказом внутри транзакции. */
 final class Orders
 {
+    /**
+     * Заказы, которые видит сотрудник. Единственное место этого правила: по нему открываются доска, карточка,
+     * «Заметки и фото» с файлами и вложения заявки.
+     */
+    public static function for(Employee $employee): Builder
+    {
+        abort_unless(in_array($employee->role, ['admin', 'master'], true), 403);
+        return DB::table('orders');
+    }
+
     public static function lock(int $id): object
     {
         $order = DB::table('orders')->lockForUpdate()->find($id);

@@ -7,7 +7,6 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -31,9 +30,6 @@ class RequestController
         'instagram' => 'Instagram', 'telegram' => 'Telegram', 'site' => 'Сайт vovsuda.com',
         'store' => 'Шоурум VOVSUDA', 'friends' => 'Рекомендация', 'other' => 'Другое',
     ];
-    public const FILE_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'application/pdf' => 'pdf'];
-    public const MAX_FILES = 5;
-    public const MAX_KB = 10240;
     /** Форму быстрее этого не заполнить, отправку раньше считаем ботом. */
     private const MIN_SECONDS = 3;
     /** Сколько дней клиентка видит в кабинете заявку, закрытую без заказа. */
@@ -51,7 +47,7 @@ class RequestController
             'account' => $request->session()->get(ClientController::SESSION),
             'today' => self::today(),
             'stand' => app()->environment('staging'),
-            'limits' => ['files' => self::MAX_FILES, 'mb' => self::MAX_KB / 1024],
+            'limits' => ['files' => Files::MAX, 'mb' => Files::MAX_KB / 1024],
         ]);
     }
 
@@ -74,13 +70,9 @@ class RequestController
             'consent_pd' => 'accepted',
             'consent_marketing' => 'boolean',
             'no_telegram' => 'exclude_with:account|boolean',
-            'files' => 'nullable|array|max:'.self::MAX_FILES,
-            // Тип проверяется и по расширению, и по содержимому файла.
-            'files.*' => ['file', 'max:'.self::MAX_KB, 'mimes:jpg,jpeg,png,webp,pdf',
-                'mimetypes:'.implode(',', array_keys(self::FILE_TYPES))],
             'started' => 'required|string',
             'website' => 'nullable|string',
-        ] + array_fill_keys(self::UTM, 'nullable|string|max:150'));
+        ] + Files::rules(Files::IMAGES + Files::PDF) + array_fill_keys(self::UTM, 'nullable|string|max:150'));
 
         $started = rescue(fn () => (int) Crypt::decryptString($data['started']), 0, false);
         if ($started < time() - 86400) {
@@ -115,20 +107,15 @@ class RequestController
                     'status' => 'new', 'created_at' => now(),
                 ] + array_map(fn ($key) => $data[$key] ?? null, array_combine(self::UTM, self::UTM)));
                 foreach ($request->file('files', []) as $file) {
-                    $mime = $file->getMimeType();
-                    $path = $file->storeAs('requests/'.$data['uuid'], Str::random(32).'.'.self::FILE_TYPES[$mime], 'local');
-                    $stored[] = $path;
-                    DB::table('order_request_files')->insert([
-                        'request_id' => $id, 'path' => $path, 'mime' => $mime, 'size' => $file->getSize(),
-                        'name' => self::safeName($file->getClientOriginalName(), self::FILE_TYPES[$mime]),
-                        'created_at' => now(),
-                    ]);
+                    $saved = Files::save($file, 'requests/'.$data['uuid']);
+                    $stored[] = $saved['path'];
+                    DB::table('order_request_files')->insert($saved + ['request_id' => $id, 'created_at' => now()]);
                 }
                 Notices::request($id);
                 return $id;
             });
         } catch (\Throwable $e) {
-            Storage::disk('local')->delete($stored);
+            Files::delete($stored);
             // Параллельный повтор с тем же ключом уже сохранил заявку.
             if ($e instanceof UniqueConstraintViolationException
                 && ($id = DB::table('order_requests')->where('uuid', $data['uuid'])->value('id'))) {
@@ -187,14 +174,7 @@ class RequestController
             ->orWhere(fn ($q) => $q->where('status', 'closed')->where('handled_at', '>', now()->subDays(self::CLOSED_DAYS))));
     }
 
-    /** Имя файла для показа: без пути и управляющих символов, с расширением по типу. */
-    private static function safeName(string $name, string $ext): string
-    {
-        $base = trim(preg_replace('/[^\pL\pN ._()-]+/u', '_', pathinfo($name, PATHINFO_FILENAME)), ' ._');
-        return mb_substr($base !== '' ? $base : 'file', 0, 100).'.'.$ext;
-    }
-
-    /** Вложение: администратору всегда, мастеру — когда по заявке создан заказ. */
+    /** Вложение: администратору всегда, мастеру — вместе с заказом, созданным по заявке. */
     public function file(Request $request, int $id, int $file): StreamedResponse
     {
         $row = DB::table('order_request_files')
@@ -202,20 +182,10 @@ class RequestController
             ->where('order_request_files.id', $file)->where('order_requests.id', $id)
             ->select('order_request_files.*', 'order_requests.order_id')->first();
         abort_unless($row, 404);
-        abort_unless($request->user()->isAdmin() || ($row->order_id && $request->user()->role === 'master'), 403);
+        abort_unless($request->user()->isAdmin()
+            || ($row->order_id && Orders::for($request->user())->where('id', $row->order_id)->exists()), 403);
 
-        return self::send($row);
-    }
-
-    /** Файл заявки в ответе: тип известен заранее, страница из него не исполняется и не кешируется. */
-    public static function send(object $row): StreamedResponse
-    {
-        return Storage::disk('local')->response($row->path, $row->name, [
-            'Content-Type' => $row->mime,
-            'X-Content-Type-Options' => 'nosniff',
-            'Content-Security-Policy' => 'sandbox; default-src \'none\'; img-src \'self\'; style-src \'unsafe-inline\'',
-            'Cache-Control' => 'private, no-store',
-        ], $row->mime === 'application/pdf' ? 'attachment' : 'inline');
+        return Files::send($row);
     }
 
     /** Взять заявку в согласование, закрыть без заказа (спам, отказ) или вернуть в новые. */

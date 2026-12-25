@@ -168,7 +168,7 @@ class ClientController
     {
         $email = $request->session()->get(self::SESSION);
         abort_unless(self::own($email, $id), 404);
-        return RequestController::send(self::photos($email, [$id])->get($id) ?? abort(404));
+        return Files::send(self::photos($email, [$id])->get($id) ?? abort(404));
     }
 
     /**

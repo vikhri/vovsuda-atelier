@@ -2,7 +2,7 @@ import { chromium } from 'playwright'
 import { execFile, spawn, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import assert from 'node:assert/strict'
 import { startCrm } from './crm.mjs'
@@ -157,6 +157,8 @@ try {
     return page.locator('.acard')
   }
   const tag = randomUUID().slice(0, 8)
+  /** Слово из переписки сотрудников: у клиента, в письмах и в RetailCRM его быть не должно. */
+  const inner = 'inner-' + tag
   /** Фильтр списка на телефоне. */
   const filter = async (page, name) => {
     await page.locator('.pick-stage').click()
@@ -1325,6 +1327,163 @@ try {
     }
     await desk.context().close()
   }
+  {
+    // #70: «Заметки и фото» — лента администратора и мастера в карточке заказа.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
+    const photo = (name = 'рукав.png', buffer = png, mimeType = 'image/png') => ({ name, mimeType, buffer })
+    const make = async (garment, email) => {
+      assert.equal(await post(admin, '/orders', { customer: 'Тест Заметкин', phone: '+70000000070', email, garment, service: 'repair', due: '2031-07-01', price: '1000', deposit: '0' }), 302)
+      return (await queue(admin)).find(o => o.garment === garment).id
+    }
+    const name = 'Заметки ' + tag, id = await make(name, payerMail), other = await make('Другой заказ ' + tag, null)
+    const path = '/orders/' + id + '/messages'
+    const feed = async page => (await (await page.request.get(base + path)).json()).messages
+    const say = async (page, { files = [], uuid = randomUUID(), to = path, ...fields } = {}) => {
+      const token = (await page.context().cookies()).find(c => c.name === 'vovsuda_atelier_xsrf_testing')
+      const multipart = { uuid, ...fields }
+      files.forEach((file, i) => { multipart[`files[${i}]`] = file })
+      return (await page.request.post(base + to, { multipart, maxRedirects: 0,
+        headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token.value) } })).status()
+    }
+    const root = 'storage/app/private/orders'
+    const onDisk = () => existsSync(root) ? readdirSync(root, { recursive: true }).filter(file => file.endsWith('.png')).length : 0
+    const before = onDisk()
+
+    // Телефон мастера: текст в две строки и фото, камера отдельной кнопкой. Двойное нажатие отправляет один раз.
+    const phone = await (await browser.newContext({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true,
+      storageState: await master.context().storageState() })).newPage()
+    phone.setDefaultTimeout(6500)
+    phone.on('pageerror', console.error)
+    await phone.goto(base + '/orders/' + id)
+    const block = page => page.getByRole('region', { name: 'Заметки и фото' })
+    const field = page => block(page).getByLabel('Сообщение', { exact: false }).and(page.locator('textarea'))
+    const submit = page => block(page).getByRole('button', { name: 'Отправить' })
+    assert.equal(await block(phone).getByText('суммы').count(), 0)
+    assert(await submit(phone).isDisabled())
+    assert.deepEqual(await phone.getByLabel('Снимок с камеры').evaluate(node => [node.getAttribute('capture'), node.accept, node.multiple]),
+      ['environment', 'image/jpeg,image/png,image/webp', false])
+    await field(phone).fill('Подкладка тянет\n' + inner)
+    await phone.getByLabel('Фото к сообщению').setInputFiles([photo('мерки.pdf', Buffer.from('%PDF-1.4'), 'application/pdf')])
+    await block(phone).getByText('подходят только JPG, PNG и WebP').waitFor()
+    await phone.getByLabel('Фото к сообщению').setInputFiles([photo(), photo('лишнее.png')])
+    await phone.getByRole('button', { name: 'Убрать лишнее.png' }).click()
+    await phone.getByLabel('Снимок с камеры').setInputFiles([photo('image.png')])
+    assert.equal(await block(phone).locator('.thumbs li').count(), 2)
+    await submit(phone).evaluate(node => { node.click(); node.click(); node.form.requestSubmit() })
+    await block(phone).getByRole('listitem').getByText(inner).waitFor()
+    assert.deepEqual([await field(phone).inputValue(), await block(phone).locator('.thumbs').count()], ['', 0])
+    let list = await feed(master)
+    assert.deepEqual(list.map(m => [m.author, m.mine, m.deleted, m.text, m.files.map(f => f.name)]),
+      [['Мастер (демо)', true, false, 'Подкладка тянет\n' + inner, ['рукав.png', 'image.png']]])
+    assert.equal(onDisk(), before + 2)
+    assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await block(phone).getByRole('button', { name: 'Открыть рукав.png' }).click()
+    await phone.getByRole('dialog', { name: 'рукав.png' }).getByRole('button', { name: 'Закрыть' }).click()
+
+    // Карточка администратора: новое появляется само, набранное остаётся, перед закрытием спрашиваем.
+    const desk = await (await browser.newContext({ viewport: { width: 1482, height: 760 }, locale: 'en-US',
+      storageState: await admin.context().storageState() })).newPage()
+    desk.setDefaultTimeout(6500)
+    desk.on('pageerror', console.error)
+    await desk.clock.install()
+    await desk.goto(base + '/orders/' + id)
+    const item = text => block(desk).getByRole('listitem').filter({ hasText: text })
+    await item(inner).getByText('Мастер (демо)').waitFor()
+    assert.equal(await item(inner).getByRole('button', { name: 'Удалить' }).count(), 0)
+    assert(!/[AP]M|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/.test(await block(desk).innerText()))
+    await block(desk).getByText('мастер видит всё, суммы не пишите').waitFor()
+    await field(desk).fill('Черновик')
+    assert.equal(await say(master, { text: 'Второе' }), 200)
+    await desk.clock.runFor(21000)
+    await item('Второе').waitFor()
+    assert.equal(await field(desk).inputValue(), 'Черновик')
+    desk.once('dialog', dialog => dialog.dismiss())
+    await desk.getByRole('link', { name: 'Закрыть карточку' }).click()
+    assert.equal(desk.url(), base + '/orders/' + id)
+
+    // Связь пропала: текст и фото на месте. Ответ потерялся — сообщение одно, поле очищается само.
+    await desk.getByLabel('Фото к сообщению').setInputFiles([photo('скрин.png')])
+    await desk.route('**/messages', route => route.abort(), { times: 1 })
+    await submit(desk).click()
+    await block(desk).getByText('Не отправилось. Проверьте связь').waitFor()
+    assert.deepEqual([await field(desk).inputValue(), await block(desk).locator('.thumbs li').count(), (await feed(admin)).length], ['Черновик', 1, 2])
+    await desk.route('**/messages', async route => { await route.fetch(); await route.abort() }, { times: 1 })
+    await submit(desk).click()
+    await block(desk).getByText('Не отправилось. Проверьте связь').waitFor()
+    await submit(desk).click()
+    await item('Черновик').waitFor()
+    assert.deepEqual([await field(desk).inputValue(), await block(desk).locator('.thumbs').count(), (await feed(admin)).length], ['', 0, 3])
+    await field(desk).fill('Дошло')
+    await desk.route('**/messages', async route => { await route.fetch(); await route.abort() }, { times: 1 })
+    await submit(desk).click()
+    await block(desk).getByText('Не отправилось. Проверьте связь').waitFor()
+    await desk.clock.runFor(21000)
+    await item('Дошло').waitFor()
+    assert.deepEqual([await field(desk).inputValue(), (await feed(admin)).length], ['', 4])
+
+    // Удаляет только автор и только своё: остаётся отметка, файл стирается.
+    list = await feed(admin)
+    const draft = list.find(m => m.text === 'Черновик'), first = list[0], shot = draft.files[0].url.slice('/atelier'.length)
+    assert.deepEqual([first.mine, first.uuid, draft.author], [false, null, 'Администратор (демо)'])
+    const image = await master.request.get(base + shot)
+    assert.deepEqual([image.status(), image.headers()['content-type'], image.headers()['x-content-type-options'], image.headers()['cache-control'].includes('no-store')],
+      [200, 'image/png', 'nosniff', true])
+    assert.equal((await master.request.get(base + shot.replace('/orders/' + id, '/orders/' + other))).status(), 404)
+    assert.equal(await post(master, path + '/' + draft.id + '/delete', {}), 403)
+    assert.equal(await post(admin, path + '/' + first.id + '/delete', {}), 403)
+    assert.equal(await post(admin, '/orders/' + other + '/messages/' + draft.id + '/delete', {}), 404)
+    assert.equal(onDisk(), before + 3)
+    desk.once('dialog', dialog => dialog.accept())
+    await item('Черновик').getByRole('button', { name: 'Удалить' }).click()
+    await item('Сообщение удалено').waitFor()
+    assert.equal(await post(admin, path + '/' + draft.id + '/delete', {}), 200)
+    assert.equal(onDisk(), before + 2)
+    assert.equal((await admin.request.get(base + shot)).status(), 404)
+    list = await feed(master)
+    assert.deepEqual(list.map(m => [m.text, m.deleted, m.files.length]),
+      [['Подкладка тянет\n' + inner, false, 2], ['Второе', false, 0], [null, true, 0], ['Дошло', false, 0]])
+    assert.deepEqual(Object.keys(list[0]).sort(), ['author', 'created_at', 'deleted', 'files', 'id', 'mine', 'text', 'uuid'])
+
+    // Проверки на сервере: пустое, длинное, лишний, поддельный и неподходящий файл, чужой и повторный ключ.
+    const uuid = randomUUID()
+    for (const bad of [{}, { text: '  ' }, { text: 'я'.repeat(2001) }, { text: 'х', uuid: 'нет' }, { files: Array.from({ length: 6 }, () => photo()) },
+      { files: [photo('photo.png', Buffer.from('<?php echo 1;'))] }, { files: [photo('a.pdf', Buffer.from('%PDF-1.4\n%%EOF\n'), 'application/pdf')] }]) {
+      assert.equal(await say(admin, bad), 422, JSON.stringify(bad).slice(0, 80))
+    }
+    assert.equal(await say(admin, { text: 'я'.repeat(1999) + '\n', uuid }), 200)
+    assert.deepEqual(await Promise.all([say(admin, { text: 'Повтор', uuid }), say(admin, { text: 'Повтор', uuid })]), [200, 200])
+    assert.equal(await say(master, { text: 'Чужой ключ', uuid }), 422)
+    assert.equal((await feed(admin)).length, 5)
+    assert.equal(onDisk(), before + 2)
+    assert.equal((await master.request.post(base + path)).status(), 419)
+
+    // После отмены заказа ленту можно читать и дописывать.
+    assert.equal(await post(admin, '/orders/' + id + '/cancel', { reason: 'Проверка ленты' }), 302)
+    assert.equal(await say(master, { files: [photo()] }), 200)
+    assert.deepEqual((await feed(admin)).at(-1).files.map(f => f.name), ['рукав.png'])
+
+    // Гость и клиент заказа не видят ни ленты, ни файлов.
+    const guest = await browser.newContext(), file = first.files[0].url.slice('/atelier'.length)
+    for (const request of [guest.request, payer.request]) {
+      assert.equal((await request.get(base + path, { headers: { Accept: 'application/json' } })).status(), 401)
+      assert.equal((await request.get(base + file, { maxRedirects: 0 })).status(), 302)
+    }
+    await guest.close()
+    assert((await cabinet(payer)).orders.some(o => o.id === id))
+    for (const url of ['/kabinet', '/kabinet/orders/' + id]) assert(!/inner-|messages|рукав|Заметкин/.test(await (await payer.request.get(base + url)).text()), url)
+    // В данные рабочего места лента не входит: её получает только открытая карточка.
+    assert(!(await (await admin.request.get(base + '/orders/' + id)).text()).includes(inner))
+    assert.equal((await master.request.get(base + '/orders/999999/messages')).status(), 404)
+
+    // Вход закончился: текст остаётся, страница объясняет, что делать.
+    await field(phone).fill('Не терять')
+    await phone.context().clearCookies()
+    await submit(phone).click()
+    await block(phone).getByText('Вход закончился').first().waitFor()
+    assert.equal(await field(phone).inputValue(), 'Не терять')
+    await phone.context().close()
+    await desk.context().close()
+  }
   }
 
   if (part('cabinet')) {
@@ -2339,6 +2498,10 @@ try {
     await admin.goto(base + '/orders')
   }
 
+  // Переписка сотрудников не ушла ни в письма, ни в RetailCRM.
+  await notify(later())
+  assert(!readFileSync(mailLog, 'utf8').includes(inner) && !JSON.stringify([crm.orders, crm.log]).includes(inner))
+
   // Выход завершает сессию на сервере: прежняя cookie не действует, сессия мастера не затронута.
   const adminCookies = await admin.context().cookies()
   await admin.getByText('Выйти').click()
@@ -2350,7 +2513,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log(process.env.ATELIER_PART ? 'OK: часть ' + process.env.ATELIER_PART : 'OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, Russian date field, request form for a signed-in client, expired session, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
+  console.log(process.env.ATELIER_PART ? 'OK: часть ' + process.env.ATELIER_PART : 'OK: health check, admin create, service, stage transitions, order notes and photos, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, Russian date field, request form for a signed-in client, expired session, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

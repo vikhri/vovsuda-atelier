@@ -11,6 +11,7 @@ import Icon from './Icon.vue'
 import Meetings from './Meetings.vue'
 import NotesForm from './NotesForm.vue'
 import Notices from './Notices.vue'
+import OrderFeed from './OrderFeed.vue'
 import Payments from './Payments.vue'
 import StageBlock from './StageBlock.vue'
 import { CRM_STATE, tel, type Order, type Titles } from './format'
@@ -49,6 +50,7 @@ const trouble = (block: string) => wrong.value.some(p => p.block === block)
           <Files :files="order.attachments" />
         </template>
       </Blk>
+      <OrderFeed :id="order.id" :admin="admin" />
       <Meetings :order="order" :titles="titles" :now="now" />
       <Handover :order="order" :admin="admin" :titles="titles" :now="now" />
     </div>

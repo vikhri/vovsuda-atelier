@@ -9,6 +9,7 @@ import OrderForm from './OrderForm.vue'
 import RequestCard from './RequestCard.vue'
 import ShippingAsk from './ShippingAsk.vue'
 import StaffBar from './StaffBar.vue'
+import { unsent } from './files'
 import { changeStage, moveRequest, moving, reaches, toast } from './move'
 import { cards, DONE, TALK, TALKS, useDesk, type Card, type Column } from './queue'
 import { picking, wide } from './screen'
@@ -54,7 +55,7 @@ let dirty = false
 function typed(event: Event) {
   if ((event.target as Element).matches('textarea, input:not([type=radio], [type=checkbox])')) dirty = true
 }
-const leave = () => !dirty || confirm('Закрыть карточку? Введённое не сохранится.')
+const leave = () => !(dirty || unsent.value) || confirm('Закрыть карточку? Введённое не сохранится.')
 const shut = () => { if (leave()) router.visit('/atelier/orders', { preserveState: true, preserveScroll: true }) }
 function escape(event: KeyboardEvent) {
   if (event.key === 'Escape' && props.card && wide.value && !document.querySelector('dialog[open]') && !picking()) shut()

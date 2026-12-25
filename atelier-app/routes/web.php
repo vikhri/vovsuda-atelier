@@ -6,6 +6,7 @@ use App\ClientSession;
 use App\CrmController;
 use App\HandoverController;
 use App\MeetingController;
+use App\MessageController;
 use App\NoticeController;
 use App\OrderController;
 use App\RequestController;
@@ -74,6 +75,10 @@ Route::prefix('atelier')->group(function () {
         Route::post('orders', [OrderController::class, 'store']);
         Route::post('orders/{id}/email', [OrderController::class, 'email'])->whereNumber('id');
         Route::post('orders/{id}/notes', [OrderController::class, 'notes'])->whereNumber('id');
+        Route::get('orders/{id}/messages', [MessageController::class, 'index'])->whereNumber('id');
+        Route::post('orders/{id}/messages', [MessageController::class, 'store'])->whereNumber('id');
+        Route::post('orders/{id}/messages/{message}/delete', [MessageController::class, 'delete'])->whereNumber(['id', 'message']);
+        Route::get('orders/{id}/messages/files/{file}', [MessageController::class, 'file'])->whereNumber(['id', 'file']);
         Route::post('orders/{id}/invoices', [BillingController::class, 'invoice'])->whereNumber('id');
         Route::post('orders/{id}/invoices/{invoice}/revoke', [BillingController::class, 'revoke'])->whereNumber(['id', 'invoice']);
         Route::post('orders/{id}/price', [BillingController::class, 'price'])->whereNumber('id');

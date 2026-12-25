@@ -325,6 +325,22 @@ background:var(--field);
 .lightbox img { max-height:84vh; width:auto; margin:0 auto }
 .lb-bar { display:flex; justify-content:space-between; align-items:center; gap:var(--s4); padding:var(--s2) var(--s2) var(--s2) var(--s4); font-size:14px; border-bottom:1px solid var(--line) }
 .lb-bar button { flex:none; width:44px; height:44px; display:grid; place-items:center; background:none; border:0; cursor:pointer; color:inherit }
+/* Заметки и фото: последние внизу, длинная лента прокручивается внутри блока */
+.feed { display:flex; flex-direction:column-reverse; max-height:min(460px,60svh); margin-bottom:var(--s4); overflow:hidden auto; scrollbar-width:thin }
+.feed ol { flex:none; list-style:none; margin:0; padding:0; display:grid; gap:var(--s2) }
+.feed li { display:grid; gap:var(--s1); padding:10px 14px 12px; border:1px solid var(--line) }
+.feed li.mine { background:var(--field) }
+.feed-who { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:var(--s3); font-size:14px }
+.feed-who p { font-size:14px }
+.feed-who b { margin-right:var(--s2) }
+.feed-who :is(time,.link) { color:var(--ink-2) }
+.feed-who time { white-space:nowrap }
+.feed-who .link { margin:-10px 0; padding:10px 0 }
+.feed .pre { white-space:pre-wrap }
+.say { display:grid; gap:var(--s3) }
+.say .textarea { min-height:76px }
+.say .thumbs { margin:0 }
+.say [type=submit] { margin-left:auto }
 .create { display:grid; gap:var(--s4); margin-top:var(--s4) }
 .create .blk { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:var(--s4) }
 .create legend { float:left; margin:0; grid-column:1/-1 }

@@ -26,7 +26,7 @@ class OrderController
 
     public function show(Request $request, int $id): Response
     {
-        abort_unless(DB::table('orders')->where('id', $id)->exists(), 404);
+        abort_unless(Orders::for($request->user())->where('id', $id)->exists(), 404);
         return $this->desk($request, ['kind' => 'order', 'id' => $id]);
     }
 
@@ -55,9 +55,8 @@ class OrderController
     private function desk(Request $request, ?array $card = null): Response
     {
         $admin = $request->user()->isAdmin();
-        abort_unless($admin || $request->user()->role === 'master', 403);
 
-        $query = DB::table('orders')
+        $query = Orders::for($request->user())
             ->select('id', 'customer', 'phone', 'garment', 'service', 'stage', 'due', 'notes',
                 'handover_method', 'handover_state', 'inbound_state', 'cancelled_at', 'price', 'deposit', 'delivery_price')
             ->orderBy('due')->orderByDesc('id');

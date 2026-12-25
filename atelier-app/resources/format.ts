@@ -116,6 +116,12 @@ export const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice
 
 export type Attachment = { name: string; image: boolean; url: string }
 
+/** Сообщение в «Заметках и фото». uuid — ключ отправки, приходит только автору. */
+export type Message = {
+  id: number; author: string; mine: boolean; uuid: string | null; created_at: string
+  text: string | null; deleted: boolean; files: Attachment[]
+}
+
 /** Заказ на рабочем месте. Расчёты, почта, уведомления и CRM приходят только администратору. */
 export type Order = {
   id: number
