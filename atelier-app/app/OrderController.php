@@ -217,10 +217,10 @@ class OrderController
         ])->values()->all();
     }
 
-    /** Новые заявки по времени поступления, затем 20 последних закрытых и открытая сейчас. */
+    /** Новые заявки, последние сверху, затем 20 последних закрытых и открытая сейчас. */
     private static function requests(?int $opened): array
     {
-        $rows = DB::table('order_requests')->where('status', 'new')->orderBy('id')->get()
+        $rows = DB::table('order_requests')->where('status', 'new')->orderByDesc('id')->get()
             ->concat(DB::table('order_requests')->where('status', 'closed')->orderByDesc('handled_at')->limit(20)->get());
         if ($opened && !$rows->contains('id', $opened)) {
             $rows->push(DB::table('order_requests')->find($opened));

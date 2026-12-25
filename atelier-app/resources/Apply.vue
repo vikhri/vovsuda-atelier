@@ -6,6 +6,7 @@ import FieldError from './FieldError.vue'
 import Icon from './Icon.vue'
 import RequestLabel from './RequestLabel.vue'
 import { models } from './models'
+import { PHONE_RULE, typePhone } from './phone'
 const props = defineProps<{
   services: Record<string, string>
   heard: Record<string, string>
@@ -32,7 +33,7 @@ const hints: Record<string, string> = {
   repair: 'Ушить, укоротить, заменить молнию или подкладку',
 }
 const errors: Partial<Record<keyof typeof form.errors, string>> = {
-  service: 'Выберите услугу', garment: 'Опишите изделие', customer: 'Укажите имя', phone: 'Проверьте номер телефона',
+  service: 'Выберите услугу', garment: 'Опишите изделие', customer: 'Укажите имя', phone: 'Нужен российский номер: +7 и ещё 10 цифр',
   email: 'Проверьте почту', desired_date: 'Выберите дату не раньше сегодняшней',
   reference_url: 'Нужна ссылка, начинающаяся с https://', consent_pd: 'Без согласия мы не сможем принять заявку',
 }
@@ -73,19 +74,26 @@ function drop(event: DragEvent) {
 }
 const fileError = computed(() => Object.entries(form.errors).find(([key]) => key.startsWith('files'))?.[1])
 
-function phone() {
-  const d = form.phone.replace(/\D/g, '').replace(/^8(?=\d{10}$)/, '7').replace(/^(?=\d{10}$)/, '7')
-  if (/^7\d{10}$/.test(d)) form.phone = `+7 ${d.slice(1, 4)} ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9)}`
+function phone(event: Event) {
+  form.phone = typePhone(event.target as HTMLInputElement, form.phone, (event as InputEvent).inputType)
+}
+/** Неполный номер виден сразу после ухода из поля. Пустое поле проверит отправка, вместе с остальными. */
+function checkPhone() {
+  const ok = !form.phone || PHONE_RULE.test(form.phone)
+  if (!ok) form.setError('phone', errors.phone!)
+  return ok
 }
 // Ошибка у поля исчезает, как только его поправили.
 for (const key of Object.keys(errors) as (keyof typeof errors)[]) watch(() => (form.data() as Record<string, unknown>)[key], () => form.clearErrors(key))
 
 const root = ref<HTMLFormElement>()
+async function focusError() {
+  await nextTick()
+  root.value?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus()
+}
 function send() {
-  form.post('/atelier/zayavka', { forceFormData: true, async onError() {
-    await nextTick()
-    root.value?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus()
-  } })
+  if (!checkPhone()) return focusError()
+  form.post('/atelier/zayavka', { forceFormData: true, onError: focusError })
 }
 </script>
 
@@ -122,8 +130,8 @@ function send() {
           <div class="pair">
             <div class="field">
               <label for="phone">Телефон</label>
-              <input id="phone" v-model="form.phone" class="input" type="tel" autocomplete="tel" inputmode="tel" required
-                placeholder="+7 900 000-00-00" :aria-invalid="!!form.errors.phone" aria-describedby="e-phone" @blur="phone">
+              <input id="phone" :value="form.phone" class="input" type="tel" autocomplete="tel" inputmode="tel" required
+                placeholder="+7 900 000-00-00" :aria-invalid="!!form.errors.phone" aria-describedby="e-phone" @input="phone" @blur="checkPhone">
               <FieldError v-if="form.errors.phone" id="e-phone">{{ errors.phone }}</FieldError>
             </div>
             <div class="field">
