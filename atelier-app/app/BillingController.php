@@ -28,9 +28,10 @@ class BillingController
         DB::transaction(function () use ($request, $id, $data, $delivery) {
             $order = Orders::lock($id);
             $paid = Billing::paid($id);
+            $deliveryPaid = Billing::deliveryPaid($id);
             // Уже оплаченная доставка остаётся в заказе.
-            $total = max($delivery, $paid - $order->price, 0);
-            $next = Billing::next($order, $paid, $total);
+            $total = max($delivery, Billing::deliveryFloor($order, $paid, $deliveryPaid));
+            $next = Billing::next($order, $paid, $deliveryPaid, $total);
             $open = Billing::open($id);
             if ($open && $open->kind === $next['kind'] && $open->amount === $next['amount']) {
                 return; // Повтор того же счёта.
@@ -82,7 +83,7 @@ class BillingController
         return redirect('/atelier/orders/'.$id);
     }
 
-    /** Новая цена или доли этапов. Согласие с условиями клиентка даёт заново. */
+    /** Новая стоимость или доли этапов. Согласие с условиями клиентка даёт заново. */
     public function price(Request $request, int $id)
     {
         abort_unless($request->user()->isAdmin(), 403);
@@ -90,32 +91,9 @@ class BillingController
 
         DB::transaction(function () use ($request, $id, $data) {
             $order = Orders::lock($id);
-            $price = OrderController::kopecks($data['price']);
+            // У ремонта одна сумма, без этапов.
             $deposit = $order->service === 'repair' ? 0 : OrderController::kopecks($data['deposit']);
-            if ($order->price === $price && $order->deposit === $deposit) {
-                return;
-            }
-            if (Orders::closed($order)) {
-                Orders::reject('price', 'Заказ закрыт, цена не меняется');
-            }
-            if (Billing::open($id)) {
-                Orders::reject('price', 'Сначала отзовите счёт');
-            }
-            Billing::checkStages($order->service, $price, $deposit);
-            $paid = Billing::paid($id);
-            if ($paid > 0 && Billing::staged($order) && $deposit !== $order->deposit) {
-                Orders::reject('deposit', 'После первой оплаты цена первого этапа не меняется');
-            }
-            if ($price + $order->delivery_price < $paid) {
-                Orders::reject('price', 'Цена меньше уже оплаченной суммы');
-            }
-            DB::table('orders')->where('id', $id)->update(['price' => $price, 'deposit' => $deposit]);
-            CrmSync::totals($id);
-            DB::table('order_price_changes')->insert([
-                'order_id' => $id, 'from_price' => $order->price, 'to_price' => $price,
-                'from_deposit' => $order->deposit, 'to_deposit' => $deposit,
-                'created_by' => $request->user()->id, 'created_at' => now(),
-            ]);
+            Billing::reprice($order, OrderController::kopecks($data['price']), $deposit, $request->user()->id);
         });
         return redirect('/atelier/orders/'.$id);
     }

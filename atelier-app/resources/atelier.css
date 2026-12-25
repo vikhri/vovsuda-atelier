@@ -273,6 +273,7 @@ background:var(--field);
 .when { display:flex; flex-wrap:wrap; gap:var(--s3); max-width:380px }
 .when .field { flex:1 1 160px }
 .panel { display:grid; gap:var(--s4); padding:var(--s4); background:var(--field) }
+.parts { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:var(--s3) }
 .danger { color:var(--alert); border-color:var(--alert) }
 .bill { display:grid; gap:var(--s4) }
 .trouble { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s4); align-items:center }

@@ -111,7 +111,7 @@ export const DECISION: Record<string, string> = {
   // Итоги до #65, остались в прежних записях.
   again: 'Нужна ещё примерка', finish: 'Можно заканчивать',
 }
-export const INVOICE: Record<string, string> = { stage1: 'этап 1', stage2: 'этап 2', full: 'весь заказ', delivery: 'доставка' }
+export const INVOICE: Record<string, string> = { stage1: 'этап 1', stage2: 'этап 2', full: 'весь заказ', rest: 'остаток', delivery: 'доставка' }
 export const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
 export type Attachment = { name: string; image: boolean; url: string }
@@ -145,6 +145,8 @@ export type Order = {
   admin_notes?: string | null
   no_telegram?: boolean
   notices?: Notice[]
+  /** Правки стоимости: было и стало. */
+  price_history?: { price: [number, number]; deposit: [number, number]; author: string; created_at: string }[]
   email_history?: { from: string | null; to: string | null; author: string; created_at: string }[]
 }
 

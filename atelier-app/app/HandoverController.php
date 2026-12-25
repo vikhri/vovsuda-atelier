@@ -105,7 +105,7 @@ class HandoverController
                     Orders::reject('method', 'Сначала отзовите счёт с доставкой');
                 }
                 // Неоплаченная доставка больше не нужна, оплаченная остаётся до возврата.
-                $fields['delivery_price'] = max(0, Billing::paid($id) - $order->price);
+                $fields['delivery_price'] = Billing::deliveryFloor($order, Billing::paid($id), Billing::deliveryPaid($id));
             }
             DB::table('orders')->where('id', $id)->update($fields);
             if (($fields['delivery_price'] ?? $order->delivery_price) !== $order->delivery_price) {

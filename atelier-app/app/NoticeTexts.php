@@ -101,7 +101,7 @@ final class NoticeTexts
 
     public static function invoice(object $order, object $invoice): array
     {
-        $for = ['stage1' => 'этап 1', 'stage2' => 'этап 2', 'full' => 'вся стоимость', 'delivery' => 'доставка'][$invoice->kind]
+        $for = ['stage1' => 'этап 1', 'stage2' => 'этап 2', 'full' => 'вся стоимость', 'rest' => 'остаток стоимости', 'delivery' => 'доставка'][$invoice->kind]
             .($invoice->delivery > 0 && $invoice->kind !== 'delivery' ? ' и доставка' : '');
 
         return ["Счёт по заказу № $order->id", [

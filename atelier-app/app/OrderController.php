@@ -170,8 +170,16 @@ class OrderController
                 ->join('employees', 'employees.id', '=', 'order_email_changes.created_by')
                 ->select('order_id', 'from_value', 'to_value', 'employees.email as author', 'order_email_changes.created_at')
                 ->orderBy('order_email_changes.id')->get()->groupBy('order_id');
+            $prices = DB::table('order_price_changes')
+                ->join('employees', 'employees.id', '=', 'order_price_changes.created_by')
+                ->select('order_price_changes.*', 'employees.email as author')
+                ->orderBy('order_price_changes.id')->get()->groupBy('order_id');
             $notices = Notices::journal('order_id');
             foreach ($orders as $order) {
+                $order->price_history = $prices->get($order->id, collect())->map(fn ($change) => [
+                    'price' => [$change->from_price, $change->to_price], 'deposit' => [$change->from_deposit, $change->to_deposit],
+                    'author' => $change->author, 'created_at' => $change->created_at,
+                ])->values();
                 $order->no_telegram = (bool) $order->no_telegram;
                 $order->notices = $notices->get($order->id, collect());
                 $order->email_history = $emails->get($order->id, collect())->map(fn ($change) => [
@@ -382,7 +390,8 @@ class OrderController
                     Orders::reject('delivery', 'Укажите стоимость доставки');
                 }
                 Billing::ensureIdle($id, 'to');
-                Billing::setDelivery($order, max(self::kopecks($data['delivery']), $paid - $order->price, 0));
+                Billing::setDelivery($order, max(self::kopecks($data['delivery']),
+                    Billing::deliveryFloor($order, $paid, Billing::deliveryPaid($id))));
                 if (Billing::balance($order, $paid) <= 0) {
                     Orders::reject('delivery', 'Доплачивать нечего, вещь можно отправлять');
                 }

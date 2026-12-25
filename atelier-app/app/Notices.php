@@ -63,9 +63,18 @@ final class Notices
         self::add('meeting:'.$meeting, $order, null, self::MEETING_DELAY);
     }
 
-    /** Выставлен счёт. Отозванный или оплаченный до отправки письма не даёт. */
-    public static function invoice(int $order, int $invoice): void
+    /**
+     * Выставлен счёт. Отозванный или оплаченный до отправки письма не даёт.
+     *
+     * @param ?int $same отозванный счёт с той же суммой, вместо которого ушёл этот: дошло письмо о нём, второе не нужно
+     */
+    public static function invoice(int $order, int $invoice, ?int $same = null): void
     {
+        $state = fn (string $key) => DB::table('notices')->where('key', $key)->orderByDesc('id')->value('state');
+        // О первом счёте пошива говорит письмо о заказе.
+        if ($same && ($state('invoice:'.$same) ?? $state('order:'.$order)) === 'sent') {
+            return;
+        }
         if (DB::table('notices')->where('key', 'order:'.$order)->where('state', 'pending')->exists()) {
             return; // О счёте скажет письмо о заказе, оно ещё не ушло.
         }

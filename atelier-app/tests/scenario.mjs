@@ -1224,6 +1224,111 @@ try {
   }
 
   {
+    // Стоимость и части оплаты правит администратор прямо в блоке «Оплата».
+    const make = async (name, fields) => {
+      assert.equal(await post(admin, '/orders', { customer: 'Тест Ценова', phone: '+70000000047', email: payerMail, garment: name + ' ' + tag,
+        due: '2031-07-01', price: '1000', deposit: '0', ...fields }), 302)
+      return (await queue(admin)).find(o => o.garment === name + ' ' + tag).id
+    }
+    const reprice = (id, price, deposit = '0') => post(admin, '/orders/' + id + '/price', { price, deposit })
+    const bills = async id => { const { invoice: i } = await billing(id); return i && [i.kind, i.amount, i.delivery] }
+    const pay = async id => post(payer, '/kabinet/orders/' + id + '/pay', { invoice: (await billing(id)).invoice.id, terms: true })
+    const give = id => post(master, '/orders/' + id + '/handover', { mark: 'issue' })
+    const id = await make('Новая цена', { service: 'pattern', deposit: '400' })
+    const old = (await billing(id)).invoice.id
+    const card = await open(admin, 'Новая цена ' + tag)
+    const [total, one, two] = ['Стоимость, ₽', /^Этап 1, ₽/, 'Этап 2, ₽'].map(name => card.getByLabel(name))
+    const sums = () => Promise.all([total, one, two].map(field => field.inputValue()))
+    await card.getByRole('button', { name: 'Изменить стоимость' }).click()
+    assert.deepEqual(await sums(), ['1000', '400', '600'])
+    await total.fill('1 200')
+    assert.deepEqual(await sums(), ['1 200', '400', '800'])
+    await one.fill('500,50')
+    assert.deepEqual(await sums(), ['1 200', '500,50', '699.5'])
+    await two.fill('600')
+    assert.deepEqual(await sums(), ['1 200', '600', '600'])
+    assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await card.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await until(async () => (await billing(id)).price === 120000)
+    await total.waitFor({ state: 'detached' })
+    // Прежний счёт отозван, новый ушёл сам. По старому заплатить нельзя.
+    assert.deepEqual(await bills(id), ['stage1', 60000, 0])
+    assert.notEqual((await billing(id)).invoice.id, old)
+    assert.equal(await post(payer, '/kabinet/orders/' + id + '/pay', { invoice: old, terms: true }), 422)
+    for (const [price, deposit] of [['1200', '1200'], ['1200', '0'], ['0', '0'], ['abc', '600']]) assert.equal(await reprice(id, price, deposit), 422)
+    // Клиент начал платить: ждём конца оплаты. Повтор с теми же суммами ничего не меняет.
+    assert.equal(await pay(id), 302)
+    assert.equal(await reprice(id, '1300', '600'), 422)
+    assert.equal(await reprice(id, '1200', '600'), 302)
+    assert.equal((await billing(id)).invoice.paying, true)
+    await open(admin, 'Новая цена ' + tag)
+    await card.getByText('Стоимость можно будет изменить').waitFor()
+    assert.equal(await card.getByRole('button', { name: 'Изменить стоимость' }).count(), 0)
+    kassa.finish(kassa.payments.at(-1))
+    assert.equal(await webhook({ id: kassa.payments.at(-1).id }), 200)
+    // Первый этап оплачен: он не меняется, разница идёт во второй. Меньше оплаченного нельзя, остаток меньше рубля тоже.
+    for (const [price, deposit] of [['1300', '700'], ['599', '600'], ['600.50', '600']]) assert.equal(await reprice(id, price, deposit), 422)
+    await open(admin, 'Новая цена ' + tag)
+    await card.getByRole('button', { name: 'Изменить стоимость' }).click()
+    assert.equal(await one.getAttribute('readonly'), '')
+    await total.fill('500')
+    await card.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await card.getByText(/Уже оплачено 600.₽\. Стоимость не может быть меньше/).waitFor()
+    await two.fill('700')
+    assert.deepEqual(await sums(), ['1300', '600', '700'])
+    await card.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await until(async () => (await billing(id)).price === 130000)
+    assert.equal(await bills(id), null)
+    await go(id, 'ready', 'payment')
+    assert.deepEqual(await bills(id), ['stage2', 70000, 0])
+    assert.equal(await reprice(id, '1400', '600'), 302)
+    assert.deepEqual(await bills(id), ['stage2', 80000, 0])
+    // Стоимость снизили до оплаченного: доплачивать нечего. Подняли — вещь не отдаём, пока не доплатят.
+    assert.equal(await reprice(id, '600', '600'), 302)
+    assert.deepEqual([await bills(id), (await byId(master, id)).handover.marks], [null, ['issue']])
+    assert.equal(await reprice(id, '900', '600'), 302)
+    assert.deepEqual([await bills(id), (await byId(master, id)).handover.marks], [['stage2', 30000, 0], []])
+    await settle(id)
+    assert.equal(await reprice(id, '1000', '600'), 302)
+    assert.deepEqual([await bills(id), (await byId(admin, id)).handover.marks, await give(id)], [['rest', 10000, 0], [], 422])
+    assert.equal((await cabinet(payer)).orders.find(o => o.id === id).invoice.title, 'Остаток стоимости')
+    await settle(id)
+    assert.equal(await give(id), 302)
+    assert.equal(await reprice(id, '1100', '600'), 422)
+    const { price_history } = await byId(admin, id)
+    assert.deepEqual(price_history.map(h => h.price[1]), [120000, 130000, 140000, 60000, 90000, 100000])
+    assert.deepEqual([price_history[0].price, price_history[0].deposit, price_history[0].author], [[100000, 120000], [40000, 60000], 'admin@atelier.test'])
+    await open(admin, 'Новая цена ' + tag)
+    await card.getByText('История', { exact: true }).click()
+    await card.getByText(/Стоимость: 1.000.₽ → 1.200.₽ · Этап 1: 400.₽ → 600.₽/).waitFor()
+    assert.equal(await card.getByRole('button', { name: 'Изменить стоимость' }).count(), 0)
+
+    // Начали без предоплаты: счёт на первый этап при правке остаётся счётом на первый этап, даже когда изделие готово.
+    const trusted = await make('Цена без предоплаты', { service: 'custom', deposit: '400' })
+    await go(trusted, 'work', 'ready')
+    assert.equal(await reprice(trusted, '1500', '700'), 302)
+    assert.deepEqual(await bills(trusted), ['stage1', 70000, 0])
+
+    // Ремонт с доставкой оплачен целиком: новая разница — за работу, а не за доставку. Оплаченная доставка остаётся.
+    const repair = await make('Цена ремонта', { service: 'repair' })
+    assert.equal(await post(admin, '/orders/' + repair + '/handover/method', { method: 'delivery' }), 302)
+    await go(repair, 'ready')
+    assert.equal(await post(admin, '/orders/' + repair + '/stage', { from: 'ready', to: 'payment', delivery: '300' }), 302)
+    assert.equal(await reprice(repair, '1100'), 302)
+    assert.deepEqual(await bills(repair), ['full', 140000, 30000])
+    await settle(repair)
+    assert.equal(await reprice(repair, '1099'), 422)
+    assert.equal(await reprice(repair, '1200'), 302)
+    assert.deepEqual([await bills(repair), (await billing(repair)).balance], [['rest', 10000, 0], 10000])
+    assert.equal(await post(admin, '/orders/' + repair + '/invoices/' + (await billing(repair)).invoice.id + '/revoke', {}), 302)
+    assert.deepEqual((await billing(repair)).offer, { kind: 'rest', work: 10000 })
+    assert.equal(await post(admin, '/orders/' + repair + '/handover/method', { method: 'pickup' }), 302)
+    assert.deepEqual([(await billing(repair)).delivery, (await billing(repair)).balance], [30000, 10000])
+    assert.equal(await post(admin, '/orders/' + repair + '/cancel', { reason: 'Отказ' }), 302)
+    assert.equal(await reprice(repair, '1300'), 422)
+  }
+
+  {
     // Доска на компьютере: колонки, смена стадии списком и мышью, карточка поверх доски, клавиатура.
     assert.equal(await post(admin, '/orders', { customer: 'Тест Досочкин', phone: '+70000000044', email: payerMail, garment: 'Доска ' + tag,
       service: 'pattern', due: '2031-07-01', price: '1000', deposit: '500' }), 302)
@@ -1393,7 +1498,6 @@ try {
     assert.equal(await bill(id), 302)
     assert.equal(await post(admin, '/orders/' + id + '/invoices', { ...offer, delivery: '0' }), 302)
     const first = (await billing(id)).invoice
-    assert.equal(await post(admin, '/orders/' + id + '/price', { price: '30000', deposit: '15000' }), 422)
     // Без согласия с условиями, по чужому счёту и без входа платёж не создаётся.
     const created = kassa.payments.length
     assert.equal(await post(client, payPath, { invoice: first.id }), 422)
@@ -2044,6 +2148,23 @@ try {
     const bodyText = qp(mails(billed.email).at(-1)).replace(/\u00a0/g, ' ')
     assert(bodyText.includes(`Мы выставили счёт по заказу № ${billed.id} (${billed.garment}): 100 ₽, вся стоимость.`), bodyText)
     assert(!subjects(order.email).some(s => s.startsWith('Счёт')))
+    // Новая стоимость: несколько правок внутри паузы — одно письмо с последней суммой. Сумма счёта прежняя — письма нет.
+    const reprice = (id, price, deposit = '0') => post(admin, '/orders/' + id + '/price', { price, deposit })
+    for (const price of ['120', '130']) assert.equal(await reprice(billed.id, price), 302)
+    await notify(later())
+    assert.equal(mails(billed.email).length, letters + 2)
+    assert(text(billed.email).includes('130 ₽, вся стоимость.'), text(billed.email))
+    const same = await place('same', { service: 'pattern', price: '300', deposit: '200' })
+    await notify(later())
+    for (const price of ['400', '500']) {
+      assert.equal(await reprice(same.id, price, '200'), 302)
+      await notify(later())
+    }
+    assert.deepEqual(subjects(same.email), ['Заказ № ' + same.id + ' оформлен'])
+    assert.equal(await reprice(same.id, '500', '250'), 302)
+    await notify(later())
+    assert.deepEqual(subjects(same.email).slice(1), ['Счёт по заказу № ' + same.id])
+    assert(text(same.email).includes('250 ₽, этап 1.'), text(same.email))
 
     // Возврат: письмо, когда вернулись все части, с удержанием и расчётом. О повторном — «ещё» и общая сумма.
     const refunded = await place('refund', { service: 'pattern', price: '300', deposit: '200' })
@@ -2279,6 +2400,14 @@ try {
     await ready(whole)
     await settle(whole)
     assert.deepEqual(lines(kassa.bodies.at(-1).receipt), [['Ремонт и подгонка. Заказ № ' + whole, '1000.00', 9, 'full_prepayment']])
+    // Стоимость выросла после оплаты: у доплаты свой чек, прежний не меняется.
+    const dearer = await place('доплата', { service: 'repair', price: '1000', deposit: '0' })
+    await ready(dearer)
+    await settle(dearer)
+    assert.equal(await post(admin, '/orders/' + dearer + '/price', { price: '1200', deposit: '0' }), 302)
+    await settle(dearer)
+    assert.deepEqual(lines(kassa.bodies.at(-1).receipt), [['Ремонт и подгонка. Заказ № ' + dearer, '200.00', 9, 'full_prepayment']])
+    assert.deepEqual(await states(dearer), [['payment', 100000, 'succeeded'], ['payment', 20000, 'succeeded']])
     assert.equal(await post(admin, '/orders/' + whole + '/cancel', { reason: 'Отказ' }), 302)
     assert.equal(await back(whole, '0'), 302)
     assert(!('receipt' in kassa.bodies.at(-1)))
