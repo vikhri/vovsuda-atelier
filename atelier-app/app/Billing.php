@@ -438,7 +438,7 @@ final class Billing
                 ]);
                 CrmSync::payment($order, $uuid);
                 Receipts::paid($order, $attempt, $payment);
-                Orders::prepaid($order);
+                Bell::add('payment', $order, Orders::prepaid($order));
                 return 'succeeded';
             }
             if ($payment['status'] === 'canceled') {

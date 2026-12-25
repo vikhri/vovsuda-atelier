@@ -12,14 +12,15 @@ export const lacking = ref('')
 
 type Saver = { save: () => Promise<boolean>; dirty: () => boolean }
 const savers = new Set<Saver>()
-const dirty = () => [...savers].some(saver => saver.dirty())
+/** Набранное ещё не сохранилось. */
+export const drafting = () => [...savers].some(saver => saver.dirty())
 /** Дописать всё, что набрано в карточке. false — что-то не сохранилось, ошибка показана у поля. */
 export async function flush() {
   let ok = true
   for (const saver of [...savers]) ok = await saver.save() && ok
   return ok
 }
-addEventListener('beforeunload', event => { if (dirty()) event.preventDefault() })
+addEventListener('beforeunload', event => { if (drafting()) event.preventDefault() })
 
 /** Запросы идут по одному: первый создаёт новый заказ, остальные пишут уже в него. */
 let last: Promise<unknown> = Promise.resolve()

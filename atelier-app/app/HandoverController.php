@@ -32,6 +32,9 @@ class HandoverController
             }
             DB::table('orders')->where('id', $id)->update([$field => $to]);
             $change = Handover::record($id, $field, $from, $to, $user->id);
+            if (in_array($to, ['issued', 'delivered'], true)) {
+                Bell::add('stage', $id, $to, $user->id); // Заказ встал в «Завершённые».
+            }
             // Отменённый заказ в CRM остаётся отменённым, даже когда вещь отдали.
             if ($field === 'handover_state' && $order->cancelled_at === null) {
                 CrmSync::status($id, 'handover:'.$change, $to);

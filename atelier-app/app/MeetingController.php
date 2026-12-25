@@ -109,6 +109,9 @@ class MeetingController
             DB::table('order_meetings')->where('id', $meeting)->update(['status' => $to, 'starts_at' => $starts]);
             self::record($meeting, $row->status, $to, $starts, $note, $by);
             Notices::meeting($id, $meeting);
+            if ($by === null) {
+                Bell::add('meeting', $id, $to);
+            }
             if ($to === 'reschedule' && $by === null) {
                 Notices::reschedule($id, $meeting);
             }

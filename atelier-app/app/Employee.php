@@ -27,6 +27,7 @@ class Employee extends User
         'blocked_at' => 'datetime',
         'invite_expires_at' => 'datetime',
         'session_version' => 'integer',
+        'events_seen' => 'integer',
     ];
 
     public function isAdmin(): bool

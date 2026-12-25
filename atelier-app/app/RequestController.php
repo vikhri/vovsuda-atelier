@@ -117,6 +117,7 @@ class RequestController
                     DB::table('order_request_files')->insert($saved + ['request_id' => $id, 'created_at' => now()]);
                 }
                 Notices::request($id);
+                Bell::add('request', null, request: $id);
                 return $id;
             });
         } catch (\Throwable $e) {

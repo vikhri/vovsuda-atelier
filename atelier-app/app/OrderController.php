@@ -24,6 +24,13 @@ class OrderController
         return $this->desk($request);
     }
 
+    /** Та же доска для страницы, которая обновляет себя сама: resources/fresh.ts. */
+    public function fresh(Request $request): Response
+    {
+        StaffSession::background($request);
+        return $this->desk($request);
+    }
+
     public function show(Request $request, int $id): Response
     {
         abort_unless(Orders::for($request->user())->where('id', $id)->exists(), 404);
