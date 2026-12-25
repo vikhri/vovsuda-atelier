@@ -5,6 +5,8 @@ defineProps<{
   number: number | null
   /** Только что отправленная заявка. После обновления страницы её нет: сервер помнит её один показ. */
   request: { service: string; repair: boolean; garment: string; customer: string; date: string | null; files: number; link: boolean } | null
+  /** Почта той же заявки, тоже на один показ. */
+  email: string | null
   stand: boolean
 }>()
 </script>
@@ -17,7 +19,8 @@ defineProps<{
         <div class="req-done">
           <p>Спасибо! Мы позвоним в рабочее время, чтобы договориться о консультации. Если захотите что-то добавить,
             назовите номер заявки.</p>
-          <p>После консультации оформим заказ, и он появится в «Моих заказах». Вход — по почте из заявки и коду из письма.</p>
+          <p v-if="email">Заявка оформлена на почту <b>{{ email }}</b>.</p>
+          <p>После консультации оформим заказ, и он появится в «Моих заказах». Вход — по {{ email ? 'этой почте' : 'почте из заявки' }} и коду из письма.</p>
           <div class="acts">
             <a class="btn" href="/atelier/">Вернуться в ателье</a>
             <a class="btn ghost" href="/atelier/kabinet">Мои заказы</a>

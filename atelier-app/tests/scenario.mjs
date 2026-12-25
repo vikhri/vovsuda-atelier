@@ -522,7 +522,7 @@ try {
   assert(await guest.getByRole('radio', { name: /Разработка и пошив новой модели/ }).isChecked())
   const wanted = 'Заявочное платье ' + randomUUID().slice(0, 8)
   // Почта своя в каждом прогоне: журнал писем от прошлого прогона остаётся.
-  const veraMail = 'vera-' + randomUUID().slice(0, 8) + '@example.test'
+  const veraMail = 'vera-' + randomUUID().slice(0, 8) + '-s-ochen-dlinnym-imenem-yashchika-dlya-proverki@example.test'
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
   const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')
   // Пустая форма: ошибки у своих полей, фокус на первом.
@@ -537,7 +537,59 @@ try {
   await guest.getByRole('radio', { name: /Разработка и пошив новой модели/ }).check()
   await guest.getByLabel('Изделие', { exact: true }).fill(wanted)
   await guest.getByLabel('Имя и фамилия').fill('Вера Заявкина')
-  await guest.getByLabel('Телефон').fill('+7 000 000-00-07')
+  // Телефон форматируется по ходу ввода: с любым началом, при вставке и автозаполнении.
+  const tel = guest.getByLabel('Телефон')
+  const full = '+7 000 000-00-07'
+  const telIs = async (value, caret) => assert.deepEqual(await tel.evaluate(el => [el.value, el.selectionStart]), [value, caret ?? value.length])
+  const caretTo = at => tel.evaluate((el, n) => { el.focus(); el.setSelectionRange(n, n) }, at)
+  for (const start of ['8', '7', '+7', '']) {
+    await tel.fill('')
+    await tel.pressSequentially(start + '000')
+    await telIs('+7 000')
+    await tel.pressSequentially('0000007')
+    await telIs(full)
+  }
+  await tel.press('5') // Лишняя цифра номер не меняет.
+  await telIs(full)
+  for (const text of ['80000000007', '8 (000) 000-00-07', '+7(000)0000007', '0000000007', '\u202a+7 000 000 00 07\u202c', '+7 +7 000 000-00-07', '+7 8 000 000-00-07']) {
+    await tel.fill(text)
+    await telIs(full)
+  }
+  // Правка в середине: курсор остаётся у своей цифры, разделитель не мешает стирать в обе стороны.
+  await tel.fill('+7 912 345-67-89')
+  await caretTo(8)
+  await tel.press('Backspace')
+  await telIs('+7 912 456-78-9', 6)
+  await tel.press('3')
+  await telIs('+7 912 345-67-89', 8)
+  await caretTo(7)
+  await tel.press('Backspace')
+  await tel.press('Backspace')
+  await telIs('+7 913 456-78-9', 5)
+  await tel.fill('+7 912 345-67-89')
+  await caretTo(6)
+  await tel.press('Delete')
+  await telIs('+7 912 345-67-89', 7)
+  await tel.press('Delete')
+  await telIs('+7 912 456-78-9', 7)
+  for (let i = 0; i < 20; i++) await tel.press('End').then(() => tel.press('Backspace'))
+  await telIs('')
+  // Иностранный номер не превращается в похожий российский, неполный не уходит на сервер.
+  await tel.fill('+375 29 000-00-07')
+  await telIs('+375 29 000-00-07')
+  let posts = 0
+  const count = request => { if (request.method() === 'POST') posts++ }
+  guest.on('request', count)
+  for (const text of ['+375 29 000-00-07', '+7 000 000-00-0']) {
+    await tel.fill(text)
+    await guest.getByRole('button', { name: 'Отправить заявку' }).click()
+    await guest.getByText('Нужен российский номер').waitFor()
+    assert.equal(await guest.evaluate(() => document.activeElement.id), 'phone')
+  }
+  guest.off('request', count)
+  assert.equal(posts, 0)
+  await tel.fill(full)
+  await guest.getByText('Нужен российский номер').waitFor({ state: 'hidden' })
   await guest.getByLabel('Почта').fill(veraMail.toUpperCase())
   await guest.getByLabel('Когда нужно изделие').fill('2031-06-01')
   await guest.getByLabel('Пожелания').fill('Длина миди')
@@ -561,14 +613,21 @@ try {
   const requestId = Number(thanks.match(/\d+/)[0])
   const slip = guest.getByRole('complementary', { name: 'Ваша заявка' })
   for (const text of ['Принята · № ' + requestId, wanted, 'Вера Заявкина', '1 июня', 'файлов: 2, ссылка']) await slip.getByText(text).waitFor()
+  // Почта заявки видна один показ и не попадает в адрес страницы. После обновления текст обходится без неё.
+  await guest.getByText('Заявка оформлена на почту ' + veraMail).waitFor()
+  await guest.getByText('Вход — по этой почте и коду из письма').waitFor()
+  assert.equal(guest.url(), base + '/zayavka/prinyata')
   assert(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await guest.reload()
+  await guest.getByText('Вход — по почте из заявки и коду из письма').waitFor()
+  assert(!(await guest.content()).includes(veraMail))
 
   const apply = async (fields = {}, files = [], wait = true, uuid) => {
     const props = (await (await guest.request.get(base + '/zayavka', { headers: { 'X-Inertia': 'true' } })).json()).props
     if (wait) await guest.waitForTimeout(3100)
     const token = (await guest.context().cookies()).find(c => c.name === 'vovsuda_atelier_xsrf_testing')
     const multipart = { uuid: uuid ?? props.uuid, started: props.started, service: 'repair', customer: 'Тест Прямая',
-      phone: '+70000000098', email: 'pryamaya@example.test', garment: 'Прямая заявка', consent_pd: '1', ...fields }
+      phone: '+7 000 000-00-98', email: 'pryamaya@example.test', garment: 'Прямая заявка', consent_pd: '1', ...fields }
     files.forEach((file, i) => { multipart[`files[${i}]`] = file })
     const response = await guest.request.post(base + '/zayavka', { multipart, maxRedirects: 0,
       headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token.value) } })
@@ -584,6 +643,7 @@ try {
   assert.equal((await apply({ garment: direct + ' шесть' }, six, false))[0], 422)
   assert.equal((await apply({ garment: direct + ' без согласия', consent_pd: '0' }, [], false))[0], 422)
   assert.equal((await apply({ garment: direct + ' без почты', email: '' }, [], false))[0], 422)
+  for (const phone of ['+375 29 000-00-07', '+7 000 000-00-0', '80000000007']) assert.equal((await apply({ garment: direct + ' телефон', phone }, [], false))[0], 422)
   assert.equal((await apply({ garment: direct + ' ловушка', website: 'https://spam.test' }, [], false))[0], 302)
   assert.equal((await apply({ garment: direct + ' быстро' }, [], false))[0], 302)
 
