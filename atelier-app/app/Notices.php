@@ -25,6 +25,7 @@ final class Notices
         'confirmed' => 'Примерка подтверждена', 'reminder' => 'Напоминание о примерке',
         'ready' => 'Заказ готов', 'unready' => 'Нужна доработка', 'sent' => 'Передан в доставку',
         'invoice' => 'Выставлен счёт', 'refund' => 'Возврат оплаты', 'reschedule' => 'Команде: просят перенос',
+        'lead' => 'Команде: новая заявка',
     ];
     /** Минуты на исправление ошибочной отметки до письма. */
     private const STATUS_DELAY = 10;
@@ -35,6 +36,8 @@ final class Notices
     private const ATTEMPTS = 10;
     /** Писем о заявках на одну почту в сутки: форма открыта всем. */
     private const REQUESTS_PER_DAY = 3;
+    /** И писем о заявках администраторам, по той же причине. Дальше заявки видны на доске и в колокольчике. */
+    private const LEADS_PER_DAY = 20;
     /** Напоминание накануне, с этого часа. */
     private const REMIND_FROM = 10;
     private const SECONDS = 240;
@@ -43,6 +46,7 @@ final class Notices
     public static function request(int $id): void
     {
         self::add('request:'.$id, null, $id);
+        self::add('lead:'.$id, null, $id);
     }
 
     /** @param bool $billed первый счёт уйдёт в этом же письме: пауза, чтобы успеть его отозвать */
@@ -201,7 +205,7 @@ final class Notices
         }
         [$subject, $paragraphs] = $letter['mail'];
         try {
-            Mail::raw(NoticeTexts::letter($paragraphs, $letter['text'] === 'reschedule'),
+            Mail::raw(NoticeTexts::letter($paragraphs, in_array($letter['text'], ['reschedule', 'lead'], true)),
                 fn ($m) => $m->to($letter['to'])->subject($subject.' — ателье VOVSUDA'));
             $done = ['state' => 'sent', 'error' => null, 'done_at' => now()];
         } catch (\Throwable $e) {
@@ -240,6 +244,10 @@ final class Notices
             case 'request':
             case 'order':
                 $text = $topic;
+                break;
+            case 'lead':
+                // Заявку уже взяли в работу или закрыли: писать о ней поздно.
+                $text = DB::table('order_requests')->where('id', $id)->value('status') === 'new' ? 'lead' : null;
                 break;
             case 'status':
                 // Письма различают только «готово» и «ещё в работе». Об оплате и примерках пишут другие поводы.
@@ -297,7 +305,7 @@ final class Notices
             return $letter; // Клиентке нечего сообщить: статус прежний или уже не важен.
         }
         $to = match ($topic) {
-            'team' => Employee::where('role', 'admin')->get()->filter(fn (Employee $e) => $e->canSignIn())->pluck('email')->all(),
+            'team', 'lead' => Employee::where('role', 'admin')->get()->filter(fn (Employee $e) => $e->canSignIn())->pluck('email')->all(),
             'request' => [DB::table('order_requests')->where('id', $id)->value('email')],
             default => [$order->email],
         };
@@ -315,8 +323,14 @@ final class Notices
             return ['reason' => 'На эту почту сегодня уже ушло '.self::REQUESTS_PER_DAY.' письма о заявках'] + $letter;
         }
 
+        if ($topic === 'lead' && DB::table('notices')->where('text', 'lead')->where('state', 'sent')
+            ->whereBetween('done_at', [now()->subDay(), now()])->count() >= self::LEADS_PER_DAY) {
+            return ['reason' => 'За сутки уже ушло '.self::LEADS_PER_DAY.' писем о новых заявках'] + $letter;
+        }
+
         return ['to' => $allowed, 'mail' => match ($text) {
             'request' => NoticeTexts::request((int) $id),
+            'lead' => NoticeTexts::lead((int) $id),
             'order' => NoticeTexts::order($order, Billing::open($order->id)),
             'ready' => NoticeTexts::ready($order, Billing::balance($order, Billing::paid($order->id))),
             'unready', 'sent' => NoticeTexts::{$text}($order),

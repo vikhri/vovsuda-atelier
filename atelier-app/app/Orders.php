@@ -187,13 +187,19 @@ final class Orders
         Billing::auto($order, $by);
     }
 
-    /** Предоплата получена: заказ сам встаёт в работу. Начатый без неё остаётся в своей стадии. */
-    public static function prepaid(int $id): void
+    /**
+     * Предоплата получена: заказ сам встаёт в работу. Начатый без неё остаётся в своей стадии.
+     *
+     * @return ?string новая стадия
+     */
+    public static function prepaid(int $id): ?string
     {
         $order = self::lock($id);
         if ($order->stage === 'prepay' && !self::closed($order) && !Billing::unprepaid($order, Billing::paid($id))) {
             self::moveStage($order, 'work', null);
+            return 'work';
         }
+        return null;
     }
 
     /** Смена стадии с записью в историю. Без сотрудника ($by = null) её сменила программа. */
@@ -208,6 +214,7 @@ final class Orders
 
     private static function record(int $order, ?string $from, string $to, ?int $by): int
     {
+        Bell::add($from === null ? 'order' : 'stage', $order, $to, $by);
         return DB::table('order_stage_changes')->insertGetId([
             'order_id' => $order, 'from_stage' => $from, 'to_stage' => $to, 'created_by' => $by, 'created_at' => now(),
         ]);

@@ -128,6 +128,7 @@ class BillingController
                 'order_id' => $id, 'reason' => $reason === '' ? 'Не договорились на согласовании' : $reason,
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
+            Bell::add('stage', $id, 'cancelled', $request->user()->id);
             if (Talk::agreed($order)) {
                 CrmSync::cancelled($id);
             }

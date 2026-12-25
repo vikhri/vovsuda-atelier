@@ -139,6 +139,15 @@ final class NoticeTexts
         ]];
     }
 
+    /** Администраторам: без имени, контактов и слов из формы, она открыта всем. */
+    public static function lead(int $id): array
+    {
+        return ["Новая заявка № $id", [
+            "Поступила новая заявка № $id. Позвоните клиенту, чтобы обсудить детали.",
+            "Открыть заявку:\n".url('/atelier/requests/'.$id),
+        ]];
+    }
+
     /** @param list<string> $paragraphs */
     public static function letter(array $paragraphs, bool $team): string
     {

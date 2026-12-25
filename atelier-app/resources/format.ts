@@ -60,6 +60,13 @@ export const journalAt = (utc: string) => {
   return at.getFullYear() === new Date().getFullYear() ? near.format(at) : changedAt(utc)
 }
 
+const clock = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' })
+/** Для уведомлений: сегодня — только время. */
+export const momentAt = (utc: string) => {
+  const at = new Date(utc.replace(' ', 'T') + 'Z')
+  return at.toDateString() === new Date().toDateString() ? clock.format(at) : journalAt(utc)
+}
+
 const slot = new Intl.DateTimeFormat('ru', {
   weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 })

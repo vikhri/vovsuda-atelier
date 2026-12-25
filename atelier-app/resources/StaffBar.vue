@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { Link, router, usePage } from '@inertiajs/vue3'
+import Bell from './Bell.vue'
+import { forget } from './bell'
 import logo from './img/logo-white.png'
 /** Тёмная шапка рабочего места. Разделы видны только после входа: на экранах входа их нет. */
-defineProps<{ section?: 'orders' | 'staff' }>()
+const props = defineProps<{ section?: 'orders' | 'staff' }>()
 const page = usePage<{ me: { name: string; admin: boolean } | null }>()
+if (!props.section) forget()
 </script>
 
 <template>
@@ -16,6 +19,7 @@ const page = usePage<{ me: { name: string; admin: boolean } | null }>()
     </nav>
     <template v-if="section && page.props.me">
       <span class="me">{{ page.props.me.admin ? 'Администратор' : 'Мастер' }} · {{ page.props.me.name }}</span>
+      <Bell />
       <button type="button" class="link out" @click="router.post('/atelier/logout')">Выйти</button>
     </template>
   </header>

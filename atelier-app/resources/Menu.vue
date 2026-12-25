@@ -4,6 +4,7 @@ import { place } from './place'
 /** Меню у кнопки: на компьютере рядом с ней, на телефоне — панель снизу. Пункты — элементы с role="menuitem" или "menuitemradio". */
 defineProps<{ title: string; label?: string; disabled?: boolean }>()
 defineOptions({ inheritAttrs: false })
+const emit = defineEmits<{ open: []; close: [] }>()
 const open = ref(false)
 const trigger = ref<HTMLButtonElement>()
 const panel = ref<HTMLElement>()
@@ -12,15 +13,17 @@ const items = () => [...panel.value?.querySelectorAll<HTMLElement>('[role^=menui
 
 async function show() {
   open.value = true
+  emit('open')
   await nextTick()
   at.value = place(trigger.value!, panel.value!)
   const list = items()
-  ;(list.find(item => item.getAttribute('aria-checked') === 'true') ?? list[0])?.focus({ preventScroll: true })
+  ;(list.find(item => item.matches('[role=menuitemradio][aria-checked=true]')) ?? list[0])?.focus({ preventScroll: true })
   addEventListener('resize', close)
 }
 function close() {
   if (!open.value) return
   open.value = false
+  emit('close')
   removeEventListener('resize', close)
   trigger.value?.focus({ preventScroll: true })
 }

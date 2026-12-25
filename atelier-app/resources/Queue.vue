@@ -10,8 +10,10 @@ import RequestCard from './RequestCard.vue'
 import ShippingAsk from './ShippingAsk.vue'
 import StaffBar from './StaffBar.vue'
 import TalkCard from './TalkCard.vue'
-import { flush } from './draft'
+import { holding, leaving } from './bell'
+import { drafting, flush } from './draft'
 import { unsent } from './files'
+import { useFresh } from './fresh'
 import { changeStage, moving, toast } from './move'
 import { cards, DONE, useDesk, type Card, type Column } from './queue'
 import { picking, wide } from './screen'
@@ -20,6 +22,7 @@ import type { Order, OrderRequest, Titles } from './format'
 /** Рабочее место: на компьютере доска и карточка поверх неё, на телефоне список и карточка отдельным экраном. */
 const props = defineProps<Titles & {
   admin: boolean
+  event: number
   orders: Order[]
   card: { kind: 'order' | 'request' | 'new'; id: number | null; uuid?: string } | null
   requests?: OrderRequest[]
@@ -67,8 +70,10 @@ function typed(event: Event) {
   const field = event.target as Element
   if (field.matches('textarea, input:not([type=radio], [type=checkbox])') && !field.closest('[data-auto]')) dirty = true
 }
+const typing = () => dirty || unsent.value || drafting()
+const free = async () => (await flush() && !dirty && !unsent.value) || confirm('Закрыть карточку? Не всё сохранилось.')
 async function shut() {
-  if ((!await flush() || dirty || unsent.value) && !confirm('Закрыть карточку? Не всё сохранилось.')) return
+  if (!await free()) return
   router.visit('/atelier/orders', { preserveState: true, preserveScroll: true })
 }
 /** Ссылка «Закрыть» сначала дописывает набранное, затем уходит сама. */
@@ -77,8 +82,8 @@ function escape(event: KeyboardEvent) {
   if (event.key === 'Escape' && props.card && wide.value && !document.querySelector('dialog[open]') && !picking()) shut()
 }
 const offs = [router.on('success', () => { dirty = false })]
-onMounted(() => { addEventListener('keydown', escape); addEventListener('dragover', carry) })
-onBeforeUnmount(() => { removeEventListener('keydown', escape); removeEventListener('dragover', carry); offs.forEach(off => off()); clearTimeout(timer) })
+onMounted(() => { addEventListener('keydown', escape); addEventListener('dragover', carry); leaving.value = free; holding.value = typing })
+onBeforeUnmount(() => { leaving.value = holding.value = null; removeEventListener('keydown', escape); removeEventListener('dragover', carry); offs.forEach(off => off()); clearTimeout(timer) })
 
 // На доске стадию меняют перетаскиванием, в карточке и на телефоне — списком. Правила те же. Над колонкой видна только рамка.
 // Браузер рисует карточку у курсора полупрозрачной, поэтому его снимок пустой, а карточку ведём сами.
@@ -106,6 +111,7 @@ function drop(key: string) {
   over.value = ''
   if (card) changeStage((card.order ?? card.request)!, key, props)
 }
+useFresh(() => props, () => typing() || !!dragged.value || !!moving.value || picking() || !!document.querySelector('dialog[open], .menu-layer'))
 /** Курсор ушёл с доски: рамки нет ни у одной колонки. */
 const out = (event: DragEvent) => { if (!(event.currentTarget as Element).contains(event.relatedTarget as Node | null)) over.value = '' }
 

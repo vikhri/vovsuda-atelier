@@ -186,7 +186,7 @@ try {
   const notify = async (at, extra = {}) => (await promisify(execFile)('php', ['artisan', 'atelier:notify', '--limit=5000',
     ...(at ? ['--at=' + at.toISOString()] : [])], { env: { ...env, ...extra } })).stdout
   const later = (minutes = 11) => new Date(Date.now() + minutes * 60000)
-  // ATELIER_PART запускает одну часть: main, request, staff, board, cabinet, apply, crm, notices или receipts. Без неё идут все подряд.
+  // ATELIER_PART запускает одну часть: main, request, staff, board, cabinet, apply, crm, notices, bell или receipts. Без неё идут все подряд.
   const part = name => !process.env.ATELIER_PART || process.env.ATELIER_PART === name
   if (!part('main')) {
     await crmless('Вход')
@@ -2850,6 +2850,324 @@ try {
     assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
 
+  if (part('bell')) {
+    // #77: колокольчик, звук и самообновление доски. Два сотрудника в двух браузерах, время страниц переводит тест.
+    execFileSync('php', ['artisan', 'cache:clear', '--quiet'], { env })
+    const bell = async (page, path = '/bell') => (await page.request.get(base + path, { headers: { Accept: 'application/json' } })).json()
+    const read = async page => { assert.equal(await post(page, '/bell/seen', {}), 200); assert.equal((await bell(page)).unread, 0) }
+    const heard = page => page.evaluate(() => window.rang)
+    const ears = () => {
+      window.rang = 0
+      window.AudioContext = class {
+        state = 'suspended'; currentTime = 0; destination = {}
+        resume() { this.state = 'running'; return Promise.resolve() }
+        createOscillator() { return { frequency: {}, connect: to => to, start(at) { if (!at) window.rang++ }, stop() {} } }
+        createGain() { return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: to => to } }
+      }
+    }
+    const errors = []
+    /** Часы страницы переводит тест: они стоят, пока сервер не ответил, иначе на медленной машине истекает предел ожидания. */
+    const clocked = async page => {
+      const flying = new Set()
+      page.on('request', request => flying.add(request))
+      for (const end of ['requestfinished', 'requestfailed']) page.on(end, request => flying.delete(request))
+      page.answered = () => until(async () => !flying.size)
+      page.on('pageerror', error => errors.push(error.message))
+      await page.clock.install()
+      return page
+    }
+    const tick = async page => {
+      await page.clock.runFor(1000)
+      await page.waitForTimeout(30)
+      await page.answered()
+    }
+    const window2 = async (from, viewport = { width: 1482, height: 760 }) => {
+      const context = await browser.newContext({ viewport, storageState: await from.context().storageState() })
+      await context.addInitScript(ears)
+      const page = await context.newPage()
+      page.setDefaultTimeout(6500)
+      return clocked(page)
+    }
+    const start = async page => {
+      const first = page.waitForResponse(base + '/bell')
+      await page.goto(base + '/orders')
+      await first
+      await page.waitForTimeout(100)
+    }
+    /** Время страницы идёт, пока не случится ожидаемое. Меньше чем за две проверки — уже ошибка. */
+    const soon = async (page, check, what) => {
+      for (let i = 0; i < 45; i++) {
+        if (await check()) return
+        await tick(page)
+      }
+      throw new Error('Не дождались: ' + what)
+    }
+    const passed = async page => { for (let i = 0; i < 23; i++) await tick(page) }
+    const badge = page => page.locator('.bell-count')
+    const count = async page => await badge(page).count() ? Number(await badge(page).textContent()) : 0
+    const button = page => page.getByRole('button', { name: /^Уведомления/ })
+    const rows = page => page.locator('.bell-list .menu-item')
+    const spot = (page, key) => page.locator(`[data-card=${key}]`)
+    const column = (page, key) => page.locator(`.col:has([data-card=${key}]) h2`).textContent().then(text => text.replace(/\d+$/, ''))
+    const make = async (garment, fields = {}) => {
+      assert.equal(await post(admin, '/orders', { customer: 'Тест Звонкова', phone: '+70000000077', email: payerMail, garment, service: 'repair', due: '2031-07-01', price: '1000', deposit: '0', ...fields }), 302)
+      return (await queue(admin)).find(o => o.garment === garment).id
+    }
+    const move = async (page, id, to) => assert.equal(await post(page, '/orders/' + id + '/stage', { from: (await byId(admin, id)).stage, to }), 302)
+
+    const old = await make('Звонок старый ' + tag)
+    await Promise.all([read(admin), read(master)])
+    const [boss, sewer] = [await window2(admin), await window2(master)]
+    await Promise.all([start(boss), start(sewer)])
+    assert.deepEqual([await count(boss), await count(sewer)], [0, 0])
+
+    // Без нажатия на странице браузер звук не разрешает: сигнала нет, ошибки тоже. Счётчик и доска работают.
+    await move(master, old, 'ready')
+    await soon(boss, async () => await count(boss) === 1, 'счётчик у администратора')
+    assert.equal(await heard(boss), 0)
+    await soon(boss, async () => await column(boss, 'order' + old) === 'Готово к выдаче', 'доска обновилась сама')
+    for (const page of [boss, sewer]) await page.locator('.tools').click({ position: { x: 700, y: 5 } })
+    // Своё действие молчит и в списке его нет.
+    await passed(sewer)
+    assert.deepEqual([await count(sewer), await heard(sewer)], [0, 0])
+    assert(!(await bell(master)).events.some(e => e.text === 'Новая стадия: «Готово к выдаче»' && e.garment === 'Звонок старый ' + tag))
+
+    // Новый заказ слышит мастер, а администратор, который его передал, нет.
+    const id = await make('Звонок ' + tag, { service: 'pattern', deposit: '400' })
+    await soon(sewer, async () => await heard(sewer) === 1, 'сигнал мастеру')
+    assert.equal(await count(sewer), 1)
+    await soon(sewer, async () => await spot(sewer, 'order' + id).count() === 1, 'новый заказ на доске мастера')
+    await passed(boss)
+    assert.deepEqual([await count(boss), await heard(boss)], [1, 0])
+
+    // Список: что, изделие, клиент, когда. Открыли — прочитано на всех устройствах. Строка открывает карточку.
+    await button(sewer).click()
+    await sewer.locator('.bell-list .fresh').waitFor()
+    assert.match(await rows(sewer).first().innerText(), new RegExp(`^Новый заказ\\s+Звонок ${tag} · Тест Звонкова\\s+\\d\\d:\\d\\d$`))
+    await until(async () => (await bell(master)).unread === 0)
+    await until(async () => await count(sewer) === 0)
+    await rows(sewer).first().click()
+    await sewer.getByRole('heading', { name: 'Звонок ' + tag, exact: true }).waitFor()
+    assert.equal(sewer.url(), base + '/orders/' + id)
+    await sewer.getByRole('link', { name: 'Закрыть карточку' }).click()
+    await sewer.locator('.acard').waitFor({ state: 'detached' })
+
+    // Оплата: администратору одно событие вместе со стадией, мастеру — только стадия. Сумм нет.
+    await settle(id)
+    await soon(boss, async () => await heard(boss) === 1, 'сигнал об оплате')
+    const [top] = (await bell(admin)).events
+    assert.deepEqual([top.text, top.url, top.fresh], ['Оплата получена, стадия «В работе»', '/atelier/orders/' + id, true])
+    assert.equal((await bell(admin)).events.filter(e => e.garment === 'Звонок ' + tag).length, 1)
+    assert.deepEqual((await bell(master)).events[0].text, 'Новая стадия: «В работе»')
+    assert.deepEqual(Object.keys(top).sort(), ['at', 'customer', 'fresh', 'garment', 'id', 'text', 'url'])
+
+    // Две вкладки одного сотрудника: сигналит одна. Часы у вкладок общие, поэтому первой может узнать любая.
+    const twin = await clocked(await boss.context().newPage())
+    await start(twin)
+    await twin.locator('.tools').click({ position: { x: 700, y: 5 } })
+    const both = async () => await heard(boss) + await heard(twin)
+    const loud = await both()
+    await move(master, id, 'fitting')
+    for (const page of [boss, twin]) await soon(page, async () => await column(page, 'order' + id) === 'Ожидается примерка', 'доска в обеих вкладках')
+    await passed(boss)
+    assert.equal(await both(), loud + 1)
+    await twin.close()
+
+    // Перенос: пока карточку держат, доска не меняется. Отпустили — догоняет.
+    const [slow, other] = [await make('Перенос ' + tag), await make('Соседний ' + tag)]
+    await passed(boss)
+    await soon(boss, async () => await spot(boss, 'order' + slow).count() === 1, 'свои новые заказы на доске')
+    await spot(boss, 'order' + slow).locator('.bc-title').hover()
+    await boss.mouse.down()
+    const work = await boss.getByRole('region', { name: 'Ожидается примерка' }).boundingBox()
+    await boss.mouse.move(work.x + 40, work.y + 200, { steps: 6 })
+    await boss.clock.runFor(50)
+    await boss.locator('.carried').waitFor()
+    await move(master, other, 'ready')
+    const signals = await heard(boss)
+    await soon(boss, async () => await heard(boss) === signals + 1, 'сигнал во время переноса')
+    await boss.clock.runFor(3000)
+    assert.deepEqual([await boss.locator('.carried').count(), await column(boss, 'order' + other)], [1, 'В работе'])
+    await boss.mouse.move(work.x + 60, work.y + 220)
+    await boss.mouse.up()
+    await until(async () => (await byId(admin, slow)).stage === 'fitting')
+    await soon(boss, async () => await column(boss, 'order' + other) === 'Готово к выдаче' && await column(boss, 'order' + slow) === 'Ожидается примерка', 'доска после переноса')
+
+    // Набранное в карточке: новое слышно, но карточку под руками не меняем. Дописали — обновилась.
+    await boss.goto(base + '/orders/' + slow)
+    await boss.locator('.acard').waitFor()
+    await boss.locator('.acard .say textarea').fill('Недописанное')
+    await move(master, slow, 'work')
+    const now = async () => boss.locator('.acard select.stage').inputValue()
+    await soon(boss, async () => (await bell(admin)).events[0].garment === 'Перенос ' + tag, 'событие о заказе')
+    await passed(boss)
+    assert.deepEqual([await now(), await boss.locator('.acard .say textarea').inputValue()], ['fitting', 'Недописанное'])
+    await boss.locator('.acard .say textarea').fill('')
+    await soon(boss, async () => await now() === 'work', 'карточка обновилась')
+    // Сообщение: в открытой карточке оно сразу в ленте. Автор уведомления не получает.
+    const say = async (page, order, text) => assert.equal(await post(page, '/orders/' + order + '/messages', { uuid: randomUUID(), text }), 200)
+    await say(master, slow, inner + ' первое')
+    await soon(boss, async () => await boss.locator('.feed').getByText('первое').count() === 1, 'сообщение в ленте')
+    await say(master, slow, inner + ' второе')
+    const talk = (await bell(admin)).events.filter(e => e.text === 'Новое сообщение' && e.garment === 'Перенос ' + tag)
+    assert.equal(talk.length, 1) // Несколько подряд об одном заказе — одна строка.
+    assert(!JSON.stringify(await bell(admin)).includes(inner))
+    assert(!(await bell(master)).events.some(e => e.text === 'Новое сообщение' && e.garment === 'Перенос ' + tag))
+
+    // Событие между загрузкой страницы и первой проверкой: сигнала о нём нет, но карточка его догоняет.
+    let release
+    const held = new Promise(resolve => { release = resolve })
+    await boss.route('**/atelier/bell', async route => { await held; await route.continue() }, { times: 1 })
+    await boss.goto(base + '/orders/' + slow)
+    assert.equal(await now(), 'work')
+    await move(master, slow, 'fitting')
+    release()
+    await soon(boss, async () => await now() === 'fitting', 'карточка догнала событие')
+    await move(master, slow, 'work')
+
+    // Примерка: ответ клиента слышат оба.
+    const visits = '/orders/' + id + '/meetings'
+    assert.equal(await post(admin, visits, { starts_at: '2031-05-01T15:00' }), 302)
+    const meeting = (await byId(admin, id)).meetings.at(-1).id
+    assert.equal(await post(admin, '/orders/' + id + '/email', { email: payerMail }), 302)
+    const answer = data => post(payer, '/kabinet/orders/' + id + '/meetings/' + meeting, data)
+    assert.equal(await answer({ action: 'confirm', from: 'proposed' }), 302)
+    for (const page of [admin, master]) assert.equal((await bell(page)).events[0].text, 'Примерка подтверждена')
+    assert.equal(await answer({ action: 'request', from: 'confirmed', note: 'Позже' }), 302)
+    for (const page of [admin, master]) assert.equal((await bell(page)).events[0].text, 'Просят перенести примерку')
+
+    // Согласование: у мастера заказ исчезает с доски и из списка молча, из открытой карточки страница выходит сама.
+    await sewer.goto(base + '/orders/' + slow)
+    await sewer.locator('.acard').waitFor()
+    await sewer.locator('.acard h2').click()
+    await passed(sewer)
+    const quiet = await heard(sewer)
+    await move(admin, slow, 'talk')
+    await soon(sewer, async () => sewer.url() === base + '/orders', 'карточка закрылась')
+    await sewer.getByText('Заказ больше недоступен').waitFor()
+    assert.deepEqual([await spot(sewer, 'order' + slow).count(), await heard(sewer)], [0, quiet])
+    assert(!(await bell(master)).events.some(e => e.garment === 'Перенос ' + tag))
+    await move(admin, slow, 'work')
+    assert(!(await bell(master)).events.some(e => /Согласование/.test(e.text)))
+    // Завершение — тоже перевод: отмену и выдачу видят другие.
+    assert.equal(await post(admin, '/orders/' + slow + '/cancel', { reason: 'Передумали' }), 302)
+    assert.equal((await bell(master)).events[0].text, 'Заказ отменён')
+
+    // Заявка: администратору сигнал, строка и письмо, мастеру ничего — ни в HTML, ни в JSON. Слов из формы в письме нет.
+    const guest = await fresh()
+    const form = (await (await guest.request.get(base + '/zayavka', { headers: { 'X-Inertia': 'true' } })).json()).props
+    await guest.waitForTimeout(3100)
+    const apply = garment => post(guest, '/zayavka', { uuid: randomUUID(), started: form.started, consent_pd: true, service: 'custom', customer: 'Секретова',
+      phone: '+7 900 000-00-78', email: 'zvonok-' + tag + '@example.test', garment })
+    await guest.goto(base + '/zayavka')
+    await boss.goto(base + '/orders')
+    await boss.locator('.tools').click({ position: { x: 700, y: 5 } })
+    await Promise.all([passed(boss), passed(sewer)])
+    const [rang, before] = [await heard(boss), await heard(sewer)]
+    assert.equal(await apply('Заявка ' + tag), 302)
+    await soon(boss, async () => await heard(boss) === rang + 1, 'сигнал о заявке')
+    const { requests } = (await (await admin.request.get(base + '/orders', { headers: { 'X-Inertia': 'true' } })).json()).props
+    const lead = requests.find(r => r.garment === 'Заявка ' + tag)
+    await soon(boss, async () => await spot(boss, 'request' + lead.id).count() === 1, 'заявка на доске')
+    for (const text of [await source(master, '/orders'), JSON.stringify(await bell(master)), await (await master.request.get(base + '/orders/fresh', { headers: { 'X-Inertia': 'true' } })).text()]) {
+      assert(!/Секретова|Новая заявка|Оплата получена|"billing"|"email"|admin_notes/.test(text))
+    }
+    await passed(sewer)
+    assert.equal(await heard(sewer), before)
+    await button(boss).click()
+    await rows(boss).first().getByText('Новая заявка').waitFor()
+    await rows(boss).first().click()
+    await until(async () => boss.url() === base + '/requests/' + lead.id)
+    await boss.getByRole('link', { name: 'Закрыть карточку' }).click()
+
+    // Письма о заявках: по одному администраторам, не больше 20 за сутки. О разобранной не пишем. День в будущем — чтобы не мешали прошлые прогоны.
+    const day = new Date(Math.floor(Date.now() / 864e5 + 400 + Math.random() * 3000) * 864e5 + 5 * 36e5)
+    await notify(new Date(day - 3 * 864e5))
+    const letters = () => mails('admin@atelier.test').filter(entry => qp(entry).includes('Поступила новая заявка №'))
+    assert(qp(letters().at(-1)).includes('/atelier/requests/' + lead.id) && !/Секретова|zvonok|900/.test(qp(letters().at(-1))))
+    const known = letters().length
+    assert.equal(await apply('Разобрана ' + tag), 302)
+    const taken = (await bell(admin)).events[0].url.split('/').at(-1)
+    assert.equal(await post(admin, '/requests/' + taken + '/status', { from: 'new', to: 'talk' }), 302)
+    for (let i = 0; i < 21; i++) assert.equal(await apply('Поток ' + i + ' ' + tag), 302)
+    await notify(day)
+    assert.equal(letters().length, known + 20)
+    const flood = (await (await admin.request.get(base + '/orders', { headers: { 'X-Inertia': 'true' } })).json()).props.requests
+    assert.deepEqual(flood.find(r => r.garment === 'Поток 20 ' + tag).notices.filter(n => n.title.startsWith('Команде')).map(n => [n.state, n.error]),
+      [['skipped', 'За сутки уже ушло 20 писем о новых заявках']])
+    // Много нового: в списке 20 строк, число настоящее. Ссылка из письма после входа ведёт в заявку.
+    const many = await bell(admin)
+    assert.equal(many.events.length, 20)
+    assert(many.unread > 20)
+    await guest.goto(base + '/requests/' + lead.id)
+    await guest.getByLabel('Почта').fill('admin@atelier.test')
+    await guest.getByLabel('Пароль').fill('demo-admin')
+    await guest.getByText('Войти').click()
+    await guest.waitForURL(base + '/requests/' + lead.id)
+
+    // Телефон: список снизу, шире экрана ничего нет. Звук выключается и остаётся выключенным после обновления.
+    const phone = await window2(admin, { width: 360, height: 760 })
+    await start(phone)
+    await until(async () => await count(phone) === many.unread)
+    await button(phone).click()
+    await rows(phone).nth(19).waitFor()
+    assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.menu').scrollWidth <= innerWidth))
+    const mute = phone.getByRole('menuitemcheckbox', { name: /^Звук/ })
+    assert.equal(await mute.getAttribute('aria-checked'), 'true')
+    await mute.click()
+    await phone.getByText('выключен', { exact: true }).waitFor()
+    await phone.keyboard.press('Escape')
+    await start(phone)
+    await phone.locator('.tools').click({ position: { x: 5, y: 5 } })
+    await move(master, id, 'work')
+    await soon(phone, async () => await count(phone) === 1, 'счётчик без звука')
+    assert.equal(await heard(phone), 0)
+    await button(phone).click()
+    await phone.getByRole('menuitemcheckbox', { name: /^Звук/ }).click()
+    assert.equal(await heard(phone), 1) // Включили — сразу слышно, как он звучит.
+    await phone.keyboard.press('Escape')
+    // Из карточки с набранным список без вопроса не уводит.
+    await phone.goto(base + '/orders/' + id)
+    await phone.locator('.acard .say textarea').fill('Не терять')
+    await button(phone).click()
+    phone.once('dialog', dialog => dialog.dismiss())
+    await rows(phone).nth(1).click()
+    await phone.waitForTimeout(200)
+    assert.deepEqual([phone.url(), await phone.locator('.acard .say textarea').inputValue()], [base + '/orders/' + id, 'Не терять'])
+    await phone.context().close()
+
+    // Новый сотрудник видит прежние события, но непрочитанных у него нет. Фоновый запрос не стирает одноразовую ссылку.
+    assert.equal(await post(admin, '/staff', { name: 'Новый Мастер', email: 'zvonok-' + tag + '@example.test', role: 'master' }), 302)
+    await bell(admin)
+    const { link } = (await (await admin.request.get(base + '/staff', { headers: { 'X-Inertia': 'true' } })).json()).props
+    const rookie = await fresh()
+    await rookie.goto(base + new URL(link.url).pathname.replace('/atelier', ''))
+    await rookie.getByLabel('Пароль, не короче 10 символов').fill('novy-master-1')
+    await rookie.getByLabel('Пароль ещё раз').fill('novy-master-1')
+    await rookie.getByRole('button', { name: 'Задать пароль' }).click()
+    await rookie.getByRole('heading', { name: 'Заказы' }).waitFor()
+    const news = await bell(rookie)
+    assert.deepEqual([news.unread, news.events.length > 0, news.events.some(e => e.fresh)], [0, true, false])
+    await rookie.context().close()
+
+    // Гостю и клиенту колокольчик закрыт. Вышли — в этой же вкладке прежних событий нет. Вход закончился — страница сама ведёт ко входу.
+    for (const page of [payer]) for (const path of ['/bell', '/orders/fresh']) assert.equal((await page.request.get(base + path, { headers: { Accept: 'application/json' } })).status(), 401)
+    await guest.goto(base + '/orders')
+    await guest.getByRole('button', { name: 'Выйти' }).click()
+    await guest.waitForURL(base + '/login')
+    await guest.getByLabel('Почта').fill('master@atelier.test')
+    await guest.getByLabel('Пароль').fill('demo-master')
+    await guest.getByText('Войти').click()
+    await guest.getByRole('heading', { name: 'Заказы' }).waitFor()
+    await button(guest).click()
+    await rows(guest).first().waitFor()
+    assert.equal(await rows(guest).getByText('Новая заявка').count(), 0)
+    await boss.context().clearCookies()
+    await soon(boss, async () => boss.url() === base + '/login', 'экран входа')
+    assert.deepEqual(errors, [])
+    for (const page of [guest, boss, sewer]) await page.context().close()
+  }
+
   if (part('receipts')) {
     // Чеки. До сих пор они были выключены: в запросах к ЮKassa их нет.
     const late = await crmless('Оплата без чека')
@@ -3085,7 +3403,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log(process.env.ATELIER_PART ? 'OK: часть ' + process.env.ATELIER_PART : 'OK: health check, admin create, service, stage transitions, order notes and photos, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, Russian date field, request form for a signed-in client, expired session, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
+  console.log(process.env.ATELIER_PART ? 'OK: часть ' + process.env.ATELIER_PART : 'OK: health check, admin create, service, stage transitions, order notes and photos, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, Russian date field, request form for a signed-in client, expired session, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, staff bell, sound and self-refreshing board, new request letters, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()

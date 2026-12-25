@@ -18,6 +18,7 @@ const paths = {
   down: 'M6 9.5l6 6 6-6',
   ruble: 'M9 20.5v-17h5a4.7 4.7 0 010 9.4H6M6 16.7h8',
   bag: 'M5 8h14l1 12.5H4L5 8zM8.5 8V6.5a3.5 3.5 0 017 0V8',
+  bell: 'M6 16.5V11a6 6 0 0112 0v5.5l1.5 1.5h-15L6 16.5zM10 20.5a2.2 2.2 0 004 0',
   reload: 'M19.5 12a7.5 7.5 0 11-2.2-5.3L20 9.5M20 4v5.5h-5.5',
 }
 export type IconName = keyof typeof paths

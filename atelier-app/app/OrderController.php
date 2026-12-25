@@ -24,6 +24,13 @@ class OrderController
         return $this->desk($request);
     }
 
+    /** Та же доска для страницы, которая обновляет себя сама: resources/fresh.ts. */
+    public function fresh(Request $request): Response
+    {
+        StaffSession::background($request);
+        return $this->desk($request);
+    }
+
     public function show(Request $request, int $id): Response
     {
         abort_unless(Orders::for($request->user())->where('id', $id)->exists(), 404);
@@ -51,6 +58,7 @@ class OrderController
     private function desk(Request $request, ?array $card = null): Response
     {
         $admin = $request->user()->isAdmin();
+        $event = Bell::last(); // До чтения заказов: что случится позже, страница догонит сама.
 
         $query = Orders::for($request->user())
             ->select('id', 'customer', 'phone', 'garment', 'service', 'stage', 'due', 'notes',
@@ -210,6 +218,7 @@ class OrderController
         ])->values();
 
         return Inertia::render('Queue', [
+            'event' => $event,
             'orders' => $orders,
             'card' => $card,
             'admin' => $admin,

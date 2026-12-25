@@ -5,6 +5,7 @@ import Blk from './Blk.vue'
 import FieldError from './FieldError.vue'
 import Files from './Files.vue'
 import Icon from './Icon.vue'
+import { beat } from './bell'
 import { PHOTOS, unsent, useFiles } from './files'
 import { journalAt, type Message } from './format'
 
@@ -88,6 +89,8 @@ const camera = ref<HTMLInputElement>()
 const touch = matchMedia('(pointer:coarse)').matches
 const accept = Object.keys(PHOTOS).join()
 
+/** Сигнал прозвучал — сообщение, если оно об этом заказе, сразу в ленте. */
+watch(beat, now => { if (now?.news) load() })
 let timer = 0
 onMounted(() => {
   load()
