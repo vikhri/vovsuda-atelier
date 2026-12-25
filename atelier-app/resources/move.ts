@@ -40,7 +40,8 @@ function send(url: string, item: { order?: number; request?: number }, data: Rec
       if (board) requestAnimationFrame(() => {
         const card = document.querySelector<HTMLElement>(`[data-card="${order ? 'order' + order.id : from}"]`)
         card?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-        card?.querySelector<HTMLElement>('select, .bc-title')?.focus({ preventScroll: true })
+        const target = card?.querySelector<HTMLElement>('select') ?? card?.querySelector<HTMLElement>('.bc-title')
+        target?.focus({ preventScroll: true })
       })
     },
     onError(errors) {

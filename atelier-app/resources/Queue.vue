@@ -80,7 +80,7 @@ const offs = [router.on('success', () => { dirty = false })]
 onMounted(() => addEventListener('keydown', escape))
 onBeforeUnmount(() => { removeEventListener('keydown', escape); offs.forEach(off => off()); clearTimeout(timer) })
 
-// Перетаскивание — вторая возможность, основная — список на карточке. Правила те же. Над колонкой видна только рамка.
+// На доске стадию меняют перетаскиванием, в карточке и на телефоне — списком. Правила те же. Над колонкой видна только рамка.
 const dragged = ref<Card | null>(null)
 const over = ref('')
 const movable = (card: Card) => !moving.value && (props.admin || !!card.order!.moves.length)

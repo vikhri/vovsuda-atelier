@@ -1399,78 +1399,100 @@ try {
   }
 
   {
-    // Доска на компьютере: колонки, смена стадии списком и мышью, карточка поверх доски, клавиатура.
+    // Стадия списком на телефоне и мышью на доске, карточка поверх доски, клавиатура.
     assert.equal(await post(admin, '/orders', { customer: 'Тест Досочкин', phone: '+70000000044', email: payerMail, garment: 'Доска ' + tag,
       service: 'pattern', due: '2031-07-01', price: '1000', deposit: '500' }), 302)
     const { id } = (await queue(admin)).find(o => o.garment === 'Доска ' + tag)
     await settle(id)
-    const desk = await browser.newPage({ viewport: { width: 1440, height: 760 }, storageState: await master.context().storageState() })
+    const desk = await browser.newPage({ viewport: { width: 390, height: 760 }, storageState: await master.context().storageState() })
     desk.setDefaultTimeout(6500)
     desk.on('pageerror', console.error)
     await desk.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort())
     await desk.goto(base + '/orders')
-    assert.deepEqual((await desk.locator('.col h2').allTextContents()).map(text => text.replace(/\d+$/, '')),
-      ['Ожидает предоплаты', 'В работе', 'Ожидается примерка', 'Готово к выдаче', 'Ожидает финальной оплаты', 'Завершённые'])
-    await desk.getByLabel('Поиск').fill('Доска ' + tag)
-    const spot = title => desk.getByRole('region', { name: title }).locator(`[data-card=order${id}]`)
     const stageOf = async () => (await byId(admin, id)).stage
     // Список: все стадии, выбрать можно только разрешённые. Стрелка, буква и Escape стадию не меняют, меняет Enter.
-    const pick = title => spot(title).getByRole('combobox', { name: 'Стадия' })
-    const options = title => pick(title).evaluate(node => [...node.options].map(option => [option.label, option.disabled]))
-    assert.deepEqual(await options('В работе'), [['Ожидает предоплаты', true], ['В работе', false], ['Ожидается примерка', false],
+    const card = desk.locator(`[data-card=order${id}]`), pick = card.getByRole('combobox', { name: 'Стадия' })
+    const at = stage => until(async () => await pick.inputValue() === stage)
+    const options = await pick.evaluate(node => [...node.options].map(option => [option.label, option.disabled]))
+    assert.deepEqual(options, [['Ожидает предоплаты', true], ['В работе', false], ['Ожидается примерка', false],
       ['Готово к выдаче', true], ['Ожидает финальной оплаты', true]])
     const opened = () => desk.waitForFunction(() => document.querySelector('select:open'))
     const closed = () => desk.waitForFunction(() => !document.querySelector('select:open'))
     let sent = 0
     desk.on('request', request => { if (request.method() === 'POST') sent++ })
     for (const key of ['ArrowDown', 'End', 'a']) {
-      await pick('В работе').focus()
+      await pick.focus()
       await desk.keyboard.press(key)
       await opened()
       await desk.keyboard.press('ArrowDown')
       await desk.keyboard.press('Escape')
       await closed()
     }
-    assert.deepEqual([sent, await pick('В работе').inputValue(), await stageOf()], [0, 'work', 'work'])
+    assert.deepEqual([sent, await pick.inputValue(), await stageOf()], [0, 'work', 'work'])
     await desk.keyboard.press('ArrowDown')
     await opened()
     await desk.keyboard.press('ArrowDown')
     await desk.keyboard.press('Enter')
-    await spot('Ожидается примерка').waitFor()
+    await at('fitting')
     assert.deepEqual([desk.url(), await stageOf()], [base + '/orders', 'fitting'])
     await desk.getByText(`Доска ${tag}: «Ожидается примерка»`).waitFor()
-    await pick('Ожидается примерка').selectOption({ label: 'В работе' })
-    await spot('В работе').waitFor()
+    await pick.selectOption({ label: 'В работе' })
+    await at('work')
     assert.equal(await stageOf(), 'work')
+    assert(await pick.evaluate(node => node === document.activeElement))
     // Сервер отказал: стадию уже сменили в другом окне. Видна настоящая.
     await go(id, 'ready')
-    await pick('В работе').selectOption({ label: 'Ожидается примерка' })
+    await pick.selectOption({ label: 'Ожидается примерка' })
     await desk.getByText('Стадия уже изменена').waitFor()
-    await spot('Готово к выдаче').waitFor()
-    assert.equal(await pick('Готово к выдаче').inputValue(), 'ready')
+    await at('ready')
     // Связь пропала: выбор не остаётся на экране.
     await desk.route('**/stage', route => route.abort(), { times: 1 })
     desk.removeListener('pageerror', console.error)
-    await pick('Готово к выдаче').selectOption({ label: 'В работе' })
+    await pick.selectOption({ label: 'В работе' })
     await desk.getByText('Не сохранилось').waitFor()
-    assert.equal(await pick('Готово к выдаче').inputValue(), 'ready')
+    assert.equal(await pick.inputValue(), 'ready')
+    desk.on('pageerror', console.error)
+    await go(id, 'work')
+    await desk.getByRole('button', { name: 'Обновить' }).click()
+    await at('work')
+    // Компьютер: на карточке доски списка нет, стадию меняет перетаскивание.
+    await desk.setViewportSize({ width: 1440, height: 760 })
+    assert.deepEqual((await desk.locator('.col h2').allTextContents()).map(text => text.replace(/\d+$/, '')),
+      ['Ожидает предоплаты', 'В работе', 'Ожидается примерка', 'Готово к выдаче', 'Ожидает финальной оплаты', 'Завершённые'])
+    await desk.getByLabel('Поиск').fill('Доска ' + tag)
+    const spot = title => desk.getByRole('region', { name: title }).locator(`[data-card=order${id}]`)
+    const drag = (from, to) => spot(from).locator('.bc-title').dragTo(desk.getByRole('region', { name: to }).locator('.cards'))
+    await spot('В работе').waitFor()
+    assert.equal(await desk.locator('.bcard .stage').count(), 0)
+    await drag('В работе', 'Ожидается примерка')
+    await spot('Ожидается примерка').waitFor()
+    assert.deepEqual([desk.url(), await stageOf()], [base + '/orders', 'fitting'])
+    await desk.waitForFunction(title => document.activeElement.matches('.bc-title') && document.activeElement.textContent === title, 'Доска ' + tag)
+    await drag('Ожидается примерка', 'В работе')
+    await spot('В работе').waitFor()
+    assert.equal(await stageOf(), 'work')
+    // Сервер отказал или пропала связь: карточка стоит там, где заказ на самом деле.
+    await go(id, 'ready')
+    await drag('В работе', 'Ожидается примерка')
+    await desk.getByText('Стадия уже изменена').waitFor()
+    await spot('Готово к выдаче').waitFor()
+    await desk.route('**/stage', route => route.abort(), { times: 1 })
+    desk.removeListener('pageerror', console.error)
+    await drag('Готово к выдаче', 'В работе')
+    await desk.getByText('Не сохранилось').waitFor()
+    await spot('Готово к выдаче').waitFor()
     desk.on('pageerror', console.error)
     await go(id, 'work')
     await desk.getByRole('button', { name: 'Обновить' }).click()
     await spot('В работе').waitFor()
     // Мышью: в неразрешённую стадию и в «Завершённые» карточка не переезжает.
     for (const [title, text] of [['Готово к выдаче', 'Сейчас в эту стадию перевести нельзя'], ['Завершённые', 'Выдачу отмечают в карточке заказа']]) {
-      await spot('В работе').locator('.bc-title').dragTo(desk.getByRole('region', { name: title }).locator('.cards'))
+      await drag('В работе', title)
       await desk.getByText(text).waitFor()
     }
     assert.equal(await stageOf(), 'work')
-    await spot('В работе').locator('.bc-title').dragTo(desk.getByRole('region', { name: 'Ожидается примерка' }).locator('.cards'))
-    await spot('Ожидается примерка').waitFor()
-    assert.equal(await stageOf(), 'fitting')
-    await spot('Ожидается примерка').locator('.bc-title').dragTo(desk.getByRole('region', { name: 'В работе' }).locator('.cards'))
-    await spot('В работе').waitFor()
     assert.deepEqual((await byId(admin, id)).history.map(h => h.to_stage),
-      ['prepay', 'work', 'fitting', 'work', 'ready', 'work', 'fitting', 'work'])
+      ['prepay', 'work', 'fitting', 'work', 'ready', 'work', 'fitting', 'work', 'ready', 'work'])
     // Карточка открывается поверх доски, Escape закрывает её и возвращает фокус. Набранное без вопроса не теряется.
     await spot('В работе').getByRole('link', { name: 'Доска ' + tag }).press('Enter')
     const sheet = desk.getByRole('dialog', { name: 'Доска ' + tag })
@@ -1552,7 +1574,7 @@ try {
     // Не договорились: сразу «Завершённые» без вопросов. Оттуда в работу — только через согласование.
     await drag(id, 'Согласование', 'Завершённые')
     await spot('Завершённые', id).waitFor()
-    assert.equal(await spot('Завершённые', id).locator('select').evaluate(node => node.selectedOptions[0].label), 'Отменён')
+    assert.deepEqual([await spot('Завершённые', id).locator('.stage').innerText(), await desk.locator('.bcard select').count()], ['Отменён', 0])
     await drag(id, 'Завершённые', 'В работе')
     await desk.getByText('Укажите услугу: сначала верните заказ в «Согласование»').waitFor()
     await hidden(id)
