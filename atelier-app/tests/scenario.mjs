@@ -1457,6 +1457,7 @@ try {
     await at('work')
     // Компьютер: на карточке доски списка нет, стадию меняет перетаскивание.
     await desk.setViewportSize({ width: 1440, height: 760 })
+    await desk.locator('.board').waitFor()
     assert.deepEqual((await desk.locator('.col h2').allTextContents()).map(text => text.replace(/\d+$/, '')),
       ['Ожидает предоплаты', 'В работе', 'Ожидается примерка', 'Готово к выдаче', 'Ожидает финальной оплаты', 'Завершённые'])
     await desk.getByLabel('Поиск').fill('Доска ' + tag)
