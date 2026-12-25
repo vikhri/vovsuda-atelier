@@ -38,7 +38,7 @@ final class Handover
     /**
      * Отметки, доступные сейчас.
      *
-     * @param bool $ready стадия «Готово к выдаче», нет открытой встречи и незаписанного итога
+     * @param bool $ready изделие готово (стадии «Готово к выдаче» и «Ожидает финальной оплаты»), нет открытой встречи и незаписанного итога
      * @return list<string>
      */
     public static function marks(object $order, bool $ready): array

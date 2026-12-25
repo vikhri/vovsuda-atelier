@@ -3,9 +3,8 @@
 namespace App;
 
 /**
- * Встречи-примерки и итог примерки. Таблица согласована в #4, описание — в README.
- * Состояние встречи меняется независимо от стадии; стадию меняет только итог примерки
- * через Workflow.
+ * Встречи-примерки и итог примерки. Таблица согласована в #4 и #65, описание — в README.
+ * Стадию меняют две вещи: назначенная примерка (work → fitting) и её итог.
  */
 final class Fittings
 {
@@ -29,11 +28,14 @@ final class Fittings
         'noshow' => [['confirmed'], 'noshow'],
     ];
 
-    /** Решение после примерки => стадия. */
+    /** Решение после примерки => стадия. До #65 были again и finish, они остались в прежних записях. */
     public const DECISIONS = [
-        'again' => 'fixes',
-        'finish' => 'finishing',
+        'rework' => 'work',
+        'done' => 'ready',
     ];
+
+    /** Итог без правок: текст при «Всё готово» необязателен. */
+    public const NOTHING = 'Без правок';
 
     /** @return list<string> */
     public static function actions(string $status): array
@@ -42,13 +44,12 @@ final class Fittings
     }
 
     /**
-     * Решения, доступные из текущей стадии: заказ уже в нужной стадии или переход согласован.
+     * Решения, доступные из текущей стадии. До предоплаты и во время финальной оплаты итогов нет.
      *
      * @return list<string>
      */
-    public static function decisions(string $service, string $stage): array
+    public static function decisions(string $stage): array
     {
-        return array_keys(array_filter(self::DECISIONS,
-            fn ($to) => $to === $stage || Workflow::allows($service, $stage, $to)));
+        return in_array($stage, ['work', 'fitting', 'ready'], true) ? array_keys(self::DECISIONS) : [];
     }
 }

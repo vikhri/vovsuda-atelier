@@ -33,7 +33,7 @@ class MeetingController
         return $row;
     }
 
-    /** Предложить время новой примерки. */
+    /** Предложить время новой примерки. Заказ из «В работе» сам встаёт в «Ожидается примерка». */
     public function store(Request $request, int $id)
     {
         abort_unless($request->user()->canMoveStages(), 403);
@@ -51,12 +51,18 @@ class MeetingController
             if ($pending) {
                 Orders::reject('starts_at', 'Сначала закройте текущую примерку и запишите итог');
             }
+            if (!in_array($order->stage, Workflow::FITTING, true)) {
+                Orders::reject('starts_at', 'Примерку назначают в стадиях «В работе» и «Ожидается примерка»');
+            }
             $meeting = DB::table('order_meetings')->insertGetId([
                 'order_id' => $id, 'status' => 'proposed', 'starts_at' => $at,
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
             self::record($meeting, null, 'proposed', $at, null, $request->user()->id);
             Notices::meeting($id, $meeting);
+            if ($order->stage !== 'fitting') {
+                Orders::move($order, 'fitting', $request->user()->id, 'starts_at');
+            }
         });
         return redirect('/atelier/orders/'.$id);
     }
@@ -105,14 +111,15 @@ class MeetingController
         });
     }
 
-    /** Итог состоявшейся примерки: правки и решение. Стадия меняется через Workflow. */
+    /** Итог состоявшейся примерки: правки и решение, от него зависит стадия. */
     public function outcome(Request $request, int $id, int $meeting)
     {
         abort_unless($request->user()->canMoveStages(), 403);
         $data = $request->validate([
             'decision' => ['required', 'string', Rule::in(array_keys(Fittings::DECISIONS))],
-            'outcome' => 'required|string|max:2000',
+            'outcome' => 'nullable|required_if:decision,rework|string|max:2000',
         ]);
+        $data['outcome'] ??= Fittings::NOTHING;
 
         DB::transaction(function () use ($request, $id, $meeting, $data) {
             $order = Orders::lock($id);
@@ -129,7 +136,7 @@ class MeetingController
             if (Orders::closed($order)) {
                 Orders::reject('outcome', 'Заказ закрыт: изделие выдано или заказ отменён');
             }
-            if (!in_array($data['decision'], Fittings::decisions($order->service, $order->stage), true)) {
+            if (!in_array($data['decision'], Fittings::decisions($order->stage), true)) {
                 Orders::reject('decision', 'Из текущей стадии такой переход не согласован');
             }
             DB::table('order_meetings')->where('id', $meeting)->update([
@@ -138,7 +145,7 @@ class MeetingController
             ]);
             $to = Fittings::DECISIONS[$data['decision']];
             if ($order->stage !== $to) {
-                Orders::moveStage($order, $to, $request->user()->id);
+                Orders::move($order, $to, $request->user()->id, 'decision');
             }
         });
         return redirect('/atelier/orders/'.$id);

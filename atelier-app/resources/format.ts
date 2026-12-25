@@ -106,7 +106,11 @@ export type Notice = {
   at: string
 }
 
-export const DECISION: Record<string, string> = { again: 'Нужна ещё примерка', finish: 'Можно заканчивать' }
+export const DECISION: Record<string, string> = {
+  rework: 'Вернуть в работу', done: 'Всё готово',
+  // Итоги до #65, остались в прежних записях.
+  again: 'Нужна ещё примерка', finish: 'Можно заканчивать',
+}
 export const INVOICE: Record<string, string> = { stage1: 'этап 1', stage2: 'этап 2', full: 'весь заказ', delivery: 'доставка' }
 export const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
@@ -121,9 +125,11 @@ export type Order = {
   garment: string
   service: string
   stage: string
+  /** Комментарий мастеру. */
   notes: string | null
   moves: string[]
-  undo: { id: number; to: string } | null
+  /** Работа идёт без предоплаты. */
+  unprepaid: boolean
   frozen: boolean
   history: { from_stage: string | null; to_stage: string; revert: boolean; author: string; created_at: string }[]
   meetings: Meeting[]
@@ -136,6 +142,7 @@ export type Order = {
   billing?: Billing
   crm?: CrmState
   email?: string | null
+  admin_notes?: string | null
   no_telegram?: boolean
   notices?: Notice[]
   email_history?: { from: string | null; to: string | null; author: string; created_at: string }[]
@@ -145,6 +152,8 @@ export type Order = {
 export type Titles = {
   services: Record<string, string>
   stages: Record<string, string>
+  /** Прежние стадии, только для истории. */
+  pastStages: Record<string, string>
   meetingStatuses: Record<string, string>
   decisions: Record<string, string>
   methods: Record<string, string>
@@ -156,7 +165,8 @@ export const tel = (phone: string) => 'tel:' + phone.replace(/[^+0-9]/g, '')
 
 export type OrderRequest = {
   id: number
-  status: 'new' | 'closed'
+  /** talk — на согласовании. */
+  status: 'new' | 'talk' | 'closed'
   created_at: string
   customer: string
   phone: string
@@ -165,6 +175,8 @@ export type OrderRequest = {
   garment: string
   desired_date: string | null
   wishes: string | null
+  notes: string | null
+  admin_notes: string | null
   reference_url: string | null
   heard_from: string | null
   utm: Record<string, string>

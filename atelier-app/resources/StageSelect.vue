@@ -4,7 +4,7 @@ import { changeStage, moving, reaches } from './move'
 import { orderTag, placeOf } from './queue'
 import { openPicker } from './screen'
 import type { Order, Titles } from './format'
-/** Стадия заказа списком: видны все, выбрать можно только разрешённые сервером. Закрытый заказ — просто надпись. */
+/** Стадия заказа списком: видны все, выбрать можно только разрешённые сервером. Если переводить некуда — просто надпись. */
 const props = defineProps<{ order: Order; titles: Titles }>()
 const select = ref<HTMLSelectElement>()
 /** До ответа сервера виден выбор, после — настоящая стадия: при отказе она прежняя. */
@@ -20,7 +20,7 @@ function choose() {
 </script>
 
 <template>
-  <select v-if="order.moves.length || order.undo" ref="select" class="stage" :data-place="order.stage" :value="order.stage"
+  <select v-if="order.moves.length" ref="select" class="stage" :data-place="order.stage" :value="order.stage"
     :aria-label="'Стадия: ' + order.garment" :disabled="!!moving" @change="choose" @keydown="openPicker" @wheel.passive="select!.blur()">
     <option v-for="(title, key) in titles.stages" :key="key" :value="key" :data-place="key" :disabled="key !== order.stage && !reaches(order, String(key))">{{ title }}</option>
   </select>

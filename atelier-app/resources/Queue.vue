@@ -7,9 +7,10 @@ import Menu from './Menu.vue'
 import OrderCard from './OrderCard.vue'
 import OrderForm from './OrderForm.vue'
 import RequestCard from './RequestCard.vue'
+import ShippingAsk from './ShippingAsk.vue'
 import StaffBar from './StaffBar.vue'
-import { changeStage, moving, reaches, toast } from './move'
-import { cards, DONE, useDesk, type Card, type Column } from './queue'
+import { changeStage, moveRequest, moving, reaches, toast } from './move'
+import { cards, DONE, TALK, TALKS, useDesk, type Card, type Column } from './queue'
 import { picking, wide } from './screen'
 import type { Order, OrderRequest, Titles } from './format'
 
@@ -27,7 +28,7 @@ const order = computed(() => props.card?.kind === 'order' ? props.orders.find(o 
 const request = computed(() => props.requests?.find(r => r.id === props.card?.id && props.card?.kind !== 'order'))
 const opened = computed(() => props.card ? props.card.kind + (props.card.id ?? '') : '')
 
-/** Закрытого много: сначала немного последних, остальное по кнопке. При поиске видно всё найденное. */
+/** Завершённого много: сначала немного последних, остальное по кнопке. При поиске видно всё найденное. */
 const LIMIT = 8
 const whole = ref<string[]>([])
 const latest = (column: Column) => query.value || whole.value.includes(column.key) ? column.cards
@@ -65,7 +66,8 @@ onBeforeUnmount(() => { removeEventListener('keydown', escape); offs.forEach(off
 // Перетаскивание — вторая возможность, основная — список на карточке. Правила те же.
 const dragged = ref<Card | null>(null)
 const over = ref('')
-const fits = (key: string) => !!dragged.value?.order && reaches(dragged.value.order, key)
+const fits = (key: string) => dragged.value?.order ? reaches(dragged.value.order, key) : !!dragged.value && key in TALKS && key !== dragged.value.place
+const movable = (card: Card) => !moving.value && (card.order ? !!card.order.moves.length : !card.old)
 function grab(event: DragEvent, card: Card) {
   event.dataTransfer!.effectAllowed = 'move'
   event.dataTransfer!.setData('text/plain', card.title)
@@ -76,10 +78,12 @@ function drop(key: string) {
   const card = dragged.value, ok = fits(key)
   dragged.value = null
   over.value = ''
-  if (!card?.order || key === card.place) return
+  if (!card || key === card.place) return
   if (!ok) {
-    toast.value = { alert: true, text: key === DONE ? 'Выдачу отмечают в карточке заказа, в блоке «Получение»' : 'Сразу в эту стадию перевести нельзя' }
-  } else changeStage(card.order, key, props)
+    toast.value = { alert: true, text: card.request ? 'Сначала создайте из заявки заказ' : key === DONE ? 'Выдачу отмечают в карточке заказа, в блоке «Получение»'
+      : key in TALKS ? 'Заказ уже создан, обратно в заявку его не вернуть' : 'Сейчас в эту стадию перевести нельзя' }
+  } else if (card.order) changeStage(card.order, key, props)
+  else moveRequest(card.request!, key === TALK ? 'talk' : 'new')
 }
 
 let timer = 0
@@ -115,7 +119,7 @@ watch(toast, now => { hold(); if (now) wait() }, { immediate: true })
           @dragover="event => { if (dragged) { event.preventDefault(); over = column.key } }" @drop.prevent="drop(column.key)">
           <h2 class="st" :data-place="column.key">{{ column.title }}<span class="count">{{ column.count }}</span></h2>
           <ul class="cards" scroll-region>
-            <li v-for="card in latest(column)" :key="card.key" :draggable="!!card.order && !moving && !!(card.order.moves.length || card.order.undo)"
+            <li v-for="card in latest(column)" :key="card.key" :draggable="movable(card)"
               @dragstart="grab($event, card)" @dragend="dragged = null; over = ''">
               <BoardCard :card="card" :titles="$props" :open="card.key === opened" :class="{ dragged: dragged?.key === card.key }" /></li>
             <li v-if="hidden(column)"><button type="button" class="btn ghost sm older" @click="whole.push(column.key)">
@@ -144,6 +148,7 @@ watch(toast, now => { hold(); if (now) wait() }, { immediate: true })
       <RequestCard v-else-if="request" :request="request" :services="services" :heard="heard ?? {}" />
     </section>
 
+    <ShippingAsk :titles="$props" />
     <div aria-live="polite">
       <div v-if="toast" class="toast" :class="{ bad: toast.alert }" @mouseenter="hold" @mouseleave="wait" @focusin="hold" @focusout="wait">
         <p>{{ toast.text }}<small v-if="toast.note">{{ toast.note }}</small></p>

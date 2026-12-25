@@ -22,11 +22,13 @@ final class NoticeTexts
         ]];
     }
 
-    public static function order(object $order): array
+    /** @param ?object $invoice открытый счёт: у пошива первый счёт приходит вместе с письмом о заказе */
+    public static function order(object $order, ?object $invoice): array
     {
         return ["Заказ № $order->id оформлен", array_values(array_filter([
             "Мы оформили заказ № $order->id: $order->garment. Планируемая дата выдачи — ".self::date($order->due).'.',
             $order->inbound_state === 'waiting' ? 'Ждём вашу вещь в ателье: '.self::ADDRESS.', '.self::HOURS.'. Записаться: '.self::PHONE.'.' : null,
+            $invoice ? 'Чтобы мы начали работу, оплатите первый этап: '.Terms::money($invoice->amount).'. Счёт уже в кабинете.' : null,
             "Стоимость, оплаты и примерки видны в кабинете:\n".self::cabinet(),
             'Для входа укажите эту почту, код придёт письмом.',
         ]))];
@@ -68,15 +70,18 @@ final class NoticeTexts
         ]];
     }
 
-    public static function ready(object $order): array
+    /** Сначала клиент смотрит изделие, потом платит. */
+    public static function ready(object $order, int $balance): array
     {
-        return ["Заказ № $order->id готов", [
+        $delivery = $order->handover_method === 'delivery';
+
+        return ["Заказ № $order->id готов", array_values(array_filter([
             "Ваш заказ № $order->id ($order->garment) готов.",
-            $order->handover_method === 'delivery'
-                ? 'Передадим его в доставку и сразу напишем вам.'
-                : 'Его можно забрать в ателье: '.self::ADDRESS.', '.self::HOURS.'. Записаться: '.self::PHONE.'.',
-            "Остаток к оплате виден в кабинете:\n".self::cabinet(),
-        ]];
+            $delivery ? 'Посчитаем доставку и пришлём счёт.'
+                : 'Приходите посмотреть и забрать: '.self::ADDRESS.', '.self::HOURS.'. Записаться: '.self::PHONE.'.',
+            !$delivery && $balance > 0 ? 'Остаток '.Terms::money($balance).' оплатите, когда всё проверите.' : null,
+            "Заказ виден в кабинете:\n".self::cabinet(),
+        ]))];
     }
 
     public static function unready(object $order): array

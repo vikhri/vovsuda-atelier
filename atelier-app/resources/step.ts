@@ -8,7 +8,7 @@ export const BLOCKS = {
 }
 export type Block = keyof typeof BLOCKS
 /** Действие, которое нужно сделать сейчас. Его кнопка одна на карточке закрашена. */
-export type Main = 'confirm' | 'held' | 'move' | 'outcome' | 'meet' | 'bill' | 'email' | 'refund' | 'receive' | 'issue' | 'send' | 'deliver'
+export type Main = 'charge' | 'confirm' | 'held' | 'move' | 'outcome' | 'meet' | 'bill' | 'email' | 'refund' | 'receive' | 'issue' | 'send' | 'deliver'
 export type Step = {
   title: string; meta: string; block: Block | null; main: Main | null
   /** Коротко, для карточки на доске. */
@@ -22,7 +22,7 @@ const today = () => new Date().toLocaleDateString('sv')
 export const arrived = (meeting: Meeting) => meeting.starts_at.slice(0, 10) <= today()
 
 /**
- * Что сейчас нужно по заказу: закрытый заказ, затем незакрытая примерка, затем счёт, вещь и выдача, затем работа по стадии.
+ * Что сейчас нужно по заказу: завершённый заказ, затем незакрытая примерка, затем оплата, вещь и выдача, затем работа по стадии.
  * Права и допустимые действия задаёт сервер, здесь только порядок.
  */
 export function step(order: Order, titles: Titles): Step {
@@ -52,33 +52,45 @@ export function step(order: Order, titles: Titles): Step {
   }
   if (open) return make('Примерка назначена, время подтверждено', whenLong(open.starts_at), 'meet', null, `Примерка ${when(open.starts_at)}`, 'cal')
 
-  // Счета видит только администратор: у мастера этих данных нет.
-  const due = billing?.offer?.kind && (billing.offer.kind === 'stage1' || handover.awaiting_payment) ? billing.offer.kind : null
-  if (due && !order.email) return make('Укажите почту клиента', 'Без неё не выставить счёт', 'client', 'email', 'Нет почты для счёта', 'chat')
-  if (due) {
-    return make('Выставьте счёт: ' + INVOICE[due], due === 'stage1' ? 'Он оплачивается до начала работы' : 'Изделие отдаём после полной оплаты',
-      'pay', 'bill', 'Выставить счёт', 'ruble')
+  // Стадии оплаты. Счета видит только администратор: у мастера этих данных нет.
+  if (order.stage === 'prepay' || handover.awaiting_payment) {
+    if (billing?.invoice) {
+      return make('Ждём оплату: ' + INVOICE[billing.invoice.kind] + ', ' + money(billing.invoice.amount),
+        billing.invoice.paying ? 'Клиент начал оплату' : 'Клиент видит счёт в кабинете', 'pay', null, 'Ждём оплату', 'ruble')
+    }
+    if (billing && !order.email) return make('Укажите почту клиента', 'Счёт уйдёт сразу после этого', 'client', 'email', 'Нет почты для счёта', 'alert', true)
+    if (billing?.offer?.kind) return make('Выставьте счёт: ' + INVOICE[billing.offer.kind], 'Прежний счёт отозван', 'pay', 'bill', 'Выставить счёт', 'ruble')
+    return order.stage === 'prepay' ? make('Ждём предоплату', 'Работу начинаем после неё', null, null, 'Ждём предоплату', 'ruble')
+      : make('Ждём оплату', 'Изделие отдаём после полной оплаты', null, null, 'Ждём оплату', 'ruble')
   }
-  if (billing?.invoice) {
-    return make('Ждём оплату: ' + INVOICE[billing.invoice.kind] + ', ' + money(billing.invoice.amount),
-      billing.invoice.paying ? 'Клиент начал оплату' : 'Клиент видит счёт в кабинете', 'pay', null, 'Ждём оплату', 'ruble')
-  }
-  if (handover.awaiting_payment) return make('Ждём оплату', 'Счёт выставляет администратор', null, null, 'Ждём оплату', 'ruble')
   if (handover.inbound === 'waiting') return make('Ждём вещь от клиента', 'Отметьте, когда она будет в ателье', 'hand', 'receive', 'Ждём вещь от клиента', 'bag')
   if (give) {
-    return give === 'issue' ? make('Изделие можно отдавать', 'Всё готово и оплачено', 'hand', give, 'Можно отдавать', 'check')
-      : make('Изделие можно отправлять', 'Всё готово и оплачено', 'hand', give, 'Можно отправлять', 'check')
+    const paid = order.stage === 'payment' ? 'Оплачено, можно ' : 'Можно '
+    return give === 'issue' ? make('Изделие можно отдавать', 'Всё готово и оплачено', 'hand', give, paid + 'отдавать', 'check')
+      : make('Изделие можно отправлять', 'Всё готово и оплачено', 'hand', give, paid + 'отправлять', 'check')
   }
 
-  const ready = titles.stages.ready
-  if (order.stage === 'finishing') return make('Закончите отделку', `Потом выберите стадию «${ready}»`, 'stage')
-  if (order.service === 'repair' && order.moves.includes('ready')) {
-    return make('Закончите работу над вещью', `Потом выберите стадию «${ready}». Примерку назначьте, если она нужна`, 'stage')
+  const ready = `«${titles.stages.ready}»`
+  if (order.stage === 'ready') {
+    if (handover.method === 'delivery') {
+      return order.moves.includes('payment') ? make('Выставьте счёт с доставкой', 'Спросим её стоимость, счёт уйдёт клиенту сам', 'stage', 'charge', 'Счёт с доставкой', 'ruble')
+        : make('Готово к отправке', 'Счёт с доставкой выставляет администратор', null, null, 'Счёт выставит администратор', 'ruble')
+    }
+    return make('Покажите изделие клиенту', 'Если всё хорошо, счёт на остаток уйдёт клиенту сам', 'stage', 'charge', 'Показать клиенту', 'check')
   }
-  if (order.can_meet && ['sewing', 'fixes'].includes(order.stage)) {
-    return make(order.stage === 'fixes' ? 'Назначьте следующую примерку' : 'Назначьте примерку', 'Предложите клиенту время', 'meet', 'meet', 'Назначить примерку', 'cal')
+  const last = order.meetings.at(-1)
+  if (order.stage === 'fitting') {
+    return last?.status === 'noshow' ? make('Клиент не пришёл: назначьте новую примерку', 'Предложите другое время', 'meet', 'meet', 'Назначить новую примерку', 'alert', true)
+      : make('Назначьте примерку', 'Предложите клиенту время', 'meet', 'meet', 'Назначить примерку', 'cal')
   }
-  return make(titles.stages[order.stage] ?? order.stage, '')
+  const fitted = order.meetings.filter(m => m.status === 'held').at(-1)
+  if (fitted && ['rework', 'again'].includes(fitted.decision ?? '')) {
+    return make('Внесите правки после примерки', `Потом назначьте ещё одну примерку или выберите стадию ${ready}`, 'stage', null, 'Правки после примерки')
+  }
+  if (order.service === 'repair' || fitted) {
+    return make('Закончите работу над изделием', `Потом выберите стадию ${ready}` + (fitted ? '' : '. Примерку назначьте, если она нужна'), 'stage')
+  }
+  return make('Назначьте примерку, когда изделие будет к ней готово', 'Заказ сам встанет в «' + titles.stages.fitting + '»', 'meet', 'meet', 'Назначить примерку', 'cal')
 }
 
 export type Problem = { text: string; block: Block }

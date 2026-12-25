@@ -33,7 +33,7 @@ class HandoverController
                 Orders::reject('mark', 'Получение уже изменено, обновите страницу');
             }
             if ($needsReady && !Orders::ready($order, Orders::meetings($id))) {
-                Orders::reject('mark', 'Нужна стадия «Готово к выдаче», без открытой примерки и незаписанного итога');
+                Orders::reject('mark', 'Сначала изделие должно быть готово к выдаче, без открытой примерки и незаписанного итога');
             }
             if ($needsReady && !Billing::settled($order)) {
                 Orders::reject('mark', 'Ждём оплату: изделие отдаём после полной оплаты');

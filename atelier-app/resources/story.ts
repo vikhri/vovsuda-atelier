@@ -5,7 +5,7 @@ export type Entry = { at: string; time: string; text: string; author: string }
 /** Общая история заказа, новые записи сверху: стадии, примерки, получение и почта. Мастеру сервер отдаёт только его часть. */
 export function story(order: Order, titles: Titles): Entry[] {
   const list: Omit<Entry, 'time'>[] = []
-  const stage = (key: string) => titles.stages[key] ?? key
+  const stage = (key: string) => titles.stages[key] ?? titles.pastStages[key] ?? key
   for (const h of order.history) {
     list.push({ at: h.created_at, author: h.author, text: h.from_stage === null ? `Заказ создан, стадия «${stage(h.to_stage)}»`
       : h.revert ? `Возврат в «${stage(h.to_stage)}» из «${stage(h.from_stage)}»` : `${stage(h.from_stage)} → ${stage(h.to_stage)}` })

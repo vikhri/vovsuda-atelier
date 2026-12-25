@@ -40,18 +40,25 @@ function send(key: string, url: string, data: Record<string, string | number>, d
   })
 }
 
-/** Куда можно перевести заказ: по правилам или возвратом последнего перевода. Решает сервер. */
-export const reaches = (order: Order, to: string) => order.moves.includes(to) || order.undo?.to === to
-/** Смена стадии выбором или перетаскиванием. Если по правилам туда не перевести, это возврат последнего перевода. */
-export function changeStage(order: Order, to: string, titles: Titles, settled?: () => void) {
+/** Куда можно перевести заказ. Решает сервер. */
+export const reaches = (order: Order, to: string) => order.moves.includes(to)
+/** Заказ, для которого спрашиваем цену доставки: без неё последний счёт не выставить. */
+export const shipping = ref<Order | null>(null)
+/** Смена стадии выбором, кнопкой или перетаскиванием. */
+export function changeStage(order: Order, to: string, titles: Titles, settled?: () => void, delivery?: string) {
   if (!reaches(order, to)) return settled?.()
-  const [path, data] = order.moves.includes(to) ? ['stage', { from: order.stage, to }] as const : ['stage/undo', { change: order.undo!.id }] as const
-  send('order' + order.id, `/atelier/orders/${order.id}/${path}`, data, {
+  if (to === 'payment' && order.handover.method === 'delivery' && delivery === undefined) {
+    shipping.value = order
+    return settled?.()
+  }
+  const billed = ['prepay', 'payment'].includes(to)
+  send('order' + order.id, `/atelier/orders/${order.id}/stage`, { from: order.stage, to, ...(delivery === undefined ? {} : { delivery }) }, {
     text: `${order.garment}: «${titles.stages[to]}»`,
-    note: to === 'ready' ? 'Если в течение 10 минут выбрать другую стадию, клиент не получит письмо о готовности.' : undefined,
+    note: to === 'ready' ? 'Если в течение 10 минут выбрать другую стадию, клиент не получит письмо о готовности.'
+      : billed && order.billing ? order.email ? 'Счёт уже у клиента в кабинете, письмо уйдёт через 2 минуты.' : 'Укажите почту клиента: счёт уйдёт сразу после этого.' : undefined,
   }, settled)
 }
-export const closeRequest = (request: OrderRequest, to: 'new' | 'closed') =>
+export const moveRequest = (request: OrderRequest, to: OrderRequest['status']) =>
   send('request' + request.id, `/atelier/requests/${request.id}/status`, { from: request.status, to }, {
-    text: to === 'closed' ? `Заявка № ${request.id} закрыта без заказа` : `Заявка № ${request.id} снова новая`,
+    text: `Заявка № ${request.id} ` + { new: 'снова новая', talk: 'на согласовании', closed: 'закрыта без заказа' }[to],
   })

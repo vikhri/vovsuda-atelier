@@ -32,11 +32,16 @@ class ClientController
     /** Попыток ввода кода в 10 минут с одного адреса, сверх пяти попыток на каждый код. */
     private const VERIFY_PER_IP = 30;
 
-    /** Публичный статус заказа: несколько внутренних стадий показываются одним статусом. */
+    /** Публичный статус заказа: стадия словами для клиентки. */
     public const PUBLIC = [
+        'prepay' => 'Ждём предоплату',
         'waiting' => 'Ждём вещь в ателье',
         'work' => 'В работе',
+        'fitting' => 'Ожидается примерка',
         'ready' => 'Готово к выдаче',
+        'payment' => 'Ждём оплату',
+        'paid' => 'Оплачено, можно забрать',
+        'packing' => 'Оплачено, готовим к отправке',
         'issued' => 'Выдано',
         'sent' => 'Передано в доставку',
         'delivered' => 'Доставлено',
@@ -120,15 +125,15 @@ class ClientController
         return redirect('/atelier/kabinet/vhod');
     }
 
-    /** Публичный статус: выдача, затем отмена, готовность, ожидание вещи в ремонт, иначе «В работе». */
-    public static function status(object $order): string
+    /** Публичный статус: выдача, затем отмена, ожидание вещи в ремонт, иначе стадия. «Оплачено» — только в последней. */
+    public static function status(object $order, ?int $paid = null): string
     {
         return match (true) {
             $order->handover_state !== null => $order->handover_state,
             $order->cancelled_at !== null => 'cancelled',
-            $order->stage === 'ready' => 'ready',
-            $order->inbound_state === 'waiting' => 'waiting',
-            default => 'work',
+            $order->stage === 'work' && $order->inbound_state === 'waiting' => 'waiting',
+            $order->stage === 'payment' && Billing::settled($order, $paid) => $order->handover_method === 'delivery' ? 'packing' : 'paid',
+            default => $order->stage,
         };
     }
 
@@ -198,7 +203,7 @@ class ClientController
         return RequestController::forClient($email)->orderByDesc('id')
             ->get(['id', 'garment', 'service', 'status', 'created_at'])
             ->map(fn ($r) => [
-                'id' => $r->id, 'garment' => $r->garment, 'service' => $r->service, 'closed' => $r->status === 'closed',
+                'id' => $r->id, 'garment' => $r->garment, 'service' => $r->service, 'closed' => $r->status === 'closed', 'talk' => $r->status === 'talk',
                 // День отправки — по Москве: в БД время UTC, ночная заявка иначе получила бы вчерашнюю дату.
                 'sent' => Carbon::parse($r->created_at, 'UTC')->setTimezone('Europe/Moscow')->toDateString(),
             ]);
@@ -227,7 +232,7 @@ class ClientController
             $number = 0;
             return [
                 'id' => $order->id, 'garment' => $order->garment, 'service' => $order->service,
-                'status' => self::status($order), 'due' => $order->due,
+                'status' => self::status($order, (int) $paid->sum('amount')), 'due' => $order->due,
                 'handover_method' => $order->handover_method,
                 'photo' => $photos->has($order->id) ? '/atelier/kabinet/orders/'.$order->id.'/photo' : null,
                 'price' => $order->price, 'deposit' => $order->deposit,

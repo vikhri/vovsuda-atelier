@@ -42,6 +42,12 @@ final class Billing
         return $order->price + $order->delivery_price - $paid;
     }
 
+    /** Первый этап пошива ещё не оплачен. */
+    public static function unprepaid(object $order, int $paid): bool
+    {
+        return self::staged($order) && $paid < $order->deposit;
+    }
+
     /** Отдать изделие можно после полной оплаты или отмены заказа. */
     public static function settled(object $order, ?int $paid = null): bool
     {
@@ -60,7 +66,8 @@ final class Billing
     }
 
     /**
-     * Какой счёт выставить следующим.
+     * Какой счёт выставить следующим. Первый этап — пока он не оплачен, остальное — только в «Ожидает финальной
+     * оплаты», когда клиент посмотрел изделие. Не оплаченный к этому времени первый этап входит в тот же счёт.
      *
      * @param int $delivery цена доставки, которая войдёт в последний счёт
      * @return array{kind:?string,amount:int,delivery:int,reason:?string}
@@ -71,21 +78,22 @@ final class Billing
         if ($order->cancelled_at !== null) {
             return $none;
         }
-        if (self::staged($order) && $paid < $order->deposit) {
+        $final = $order->stage === 'payment';
+        if (!$final && $order->stage !== 'ready' && self::unprepaid($order, $paid)) {
             return ['kind' => 'stage1', 'amount' => $order->deposit - $paid] + $none;
         }
         $left = $order->price + $delivery - $paid;
         if ($left <= 0) {
             return $none;
         }
-        if ($order->service === 'repair' && $order->stage !== 'ready') {
-            return ['reason' => 'Счёт за ремонт выставляется, когда вещь готова'] + $none;
+        if (!$final) {
+            return ['reason' => 'Счёт на '.($paid > 0 ? 'остаток' : 'всю стоимость').' уйдёт сам в стадии «'.Workflow::STAGES['payment'].'»'] + $none;
         }
         $work = max(0, $order->price - $paid);
         return [
             'kind' => match (true) {
                 $work === 0 => 'delivery',
-                self::staged($order) => 'stage2',
+                self::staged($order) && !self::unprepaid($order, $paid) => 'stage2',
                 default => 'full',
             },
             'amount' => $left, 'delivery' => $left - $work, 'reason' => null,
@@ -103,9 +111,46 @@ final class Billing
         return match (true) {
             $next['kind'] !== null => ['kind' => $next['kind'], 'work' => $next['amount']],
             $next['reason'] !== null => ['reason' => $next['reason']],
-            !Orders::closed($order) && $order->handover_method === 'delivery' => ['kind' => 'delivery', 'work' => 0],
+            !Orders::closed($order) && $order->stage === 'payment' && $order->handover_method === 'delivery' => ['kind' => 'delivery', 'work' => 0],
             default => null,
         };
+    }
+
+    /** Записать счёт из next(). Вызывается в транзакции с заблокированным заказом. */
+    public static function issue(object $order, array $next, int $by): void
+    {
+        $invoice = DB::table('invoices')->insertGetId([
+            'order_id' => $order->id, 'kind' => $next['kind'], 'amount' => $next['amount'], 'delivery' => $next['delivery'],
+            'state' => 'open', 'created_by' => $by, 'created_at' => now(),
+        ]);
+        Notices::invoice($order->id, $invoice);
+    }
+
+    /**
+     * Счёт, который уходит сам: в стадиях оплаты у заказа должен быть открытый счёт. Без почты его не показать клиенту,
+     * поэтому он уйдёт, когда почту укажут.
+     */
+    public static function auto(object $order, int $by): void
+    {
+        if (!in_array($order->stage, ['prepay', 'payment'], true) || $order->email === null
+            || Orders::closed($order) || self::open($order->id)) {
+            return;
+        }
+        $paid = self::paid($order->id);
+        $next = self::next($order, $paid, max($order->delivery_price, $paid - $order->price));
+        if ($next['kind'] && $next['amount'] >= self::MIN) {
+            self::issue($order, $next, $by);
+        }
+    }
+
+    /** Цена доставки в заказе. Уже оплаченная доставка в нём остаётся. */
+    public static function setDelivery(object $order, int $delivery): void
+    {
+        if ($order->delivery_price !== $delivery) {
+            DB::table('orders')->where('id', $order->id)->update(['delivery_price' => $delivery]);
+            $order->delivery_price = $delivery;
+            CrmSync::totals($order->id);
+        }
     }
 
     /**
@@ -296,6 +341,7 @@ final class Billing
                 ]);
                 CrmSync::payment($order, $uuid);
                 Receipts::paid($order, $attempt, $payment);
+                Orders::prepaid($order);
                 return 'succeeded';
             }
             if ($payment['status'] === 'canceled') {

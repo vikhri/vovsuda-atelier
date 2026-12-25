@@ -35,7 +35,7 @@ class OrderController
     {
         abort_unless($request->user()->isAdmin(), 403);
         $source = (int) $request->query('request');
-        if ($source && DB::table('order_requests')->where('id', $source)->value('status') !== 'new') {
+        if ($source && !in_array(DB::table('order_requests')->where('id', $source)->value('status'), RequestController::OPEN, true)) {
             return redirect('/atelier/requests/'.$source);
         }
         return $this->desk($request, ['kind' => 'new', 'id' => $source ?: null]);
@@ -63,14 +63,14 @@ class OrderController
             ->orderBy('due')->orderByDesc('id');
 
         if ($admin) {
-            // Почта — ключ кабинета клиентки, мастеру не передаётся.
-            $query->addSelect('shipment', 'email', 'no_telegram');
+            // Почта — ключ кабинета клиентки. Её и «Заметки по заказу» мастеру не передаём.
+            $query->addSelect('shipment', 'email', 'no_telegram', 'admin_notes');
         }
         $orders = $query->get();
         $payments = DB::table('payments')->orderBy('created_at')
             ->get(['order_id', 'uuid', 'amount', 'created_at', 'yookassa_id'])->groupBy('order_id');
         $history = DB::table('order_stage_changes')
-            ->join('employees', 'employees.id', '=', 'order_stage_changes.created_by')
+            ->leftJoin('employees', 'employees.id', '=', 'order_stage_changes.created_by')
             ->select('order_stage_changes.id', 'order_id', 'from_stage', 'to_stage', 'reverts_id',
                 'employees.email as author', 'order_stage_changes.created_at')
             ->orderBy('order_stage_changes.id')->get()->groupBy('order_id');
@@ -96,17 +96,16 @@ class OrderController
             $paid = (int) $payments->get($order->id, collect())->sum('amount');
             $settled = Billing::settled($order, $paid);
             $changes = $history->get($order->id, collect());
-            $undo = $frozen ? null : Workflow::undoable($changes);
-            $order->moves = $frozen ? [] : Workflow::moves($order->service, $order->stage);
-            $order->undo = $undo ? ['id' => $undo->id, 'to' => $undo->from_stage] : null;
+            $own = $meetings->get($order->id, collect());
+            $order->moves = $frozen ? [] : Workflow::moves($order, $paid, $own, $admin);
+            // Работа идёт, а первый этап не оплачен. Мастеру — только сам факт.
+            $order->unprepaid = !$frozen && $order->stage !== 'prepay' && Billing::unprepaid($order, $paid);
             $order->frozen = $frozen;
             $order->history = $changes->map(fn ($change) => [
                 'from_stage' => $change->from_stage, 'to_stage' => $change->to_stage,
                 'revert' => $change->reverts_id !== null,
-                'author' => $change->author, 'created_at' => $change->created_at,
+                'author' => $change->author ?? 'программа', 'created_at' => $change->created_at,
             ])->values();
-
-            $own = $meetings->get($order->id, collect());
             $pending = Orders::pending($own);
             $number = 0;
             $order->meetings = $own->map(function ($meeting) use (&$number, $order, $frozen, $admin, $meetingChanges) {
@@ -117,7 +116,7 @@ class OrderController
                     'outcome_author' => $meeting->outcome_author, 'outcome_at' => $meeting->outcome_at,
                     'actions' => $frozen ? [] : Fittings::actions($meeting->status),
                     'decisions' => !$frozen && $meeting->status === 'held' && $meeting->outcome === null
-                        ? Fittings::decisions($order->service, $order->stage) : [],
+                        ? Fittings::decisions($order->stage) : [],
                     'history' => $meetingChanges->get($meeting->id, collect())->map(fn ($change) => [
                         'from' => $change->from_status, 'to' => $change->to_status, 'starts_at' => $change->starts_at,
                         'note' => $change->note, 'author' => $change->by_client ? 'клиент' : $change->author,
@@ -125,7 +124,7 @@ class OrderController
                     ])->values(),
                 ];
             })->values();
-            $order->can_meet = !$frozen && !$pending;
+            $order->can_meet = !$frozen && !$pending && in_array($order->stage, Workflow::FITTING, true);
             $order->attention = match (true) {
                 $order->cancelled_at !== null => null,
                 $own->contains('status', 'reschedule') => 'reschedule',
@@ -139,7 +138,7 @@ class OrderController
             $ready = Orders::ready($order, $own);
             $order->handover = [
                 // Мастеру — только сам факт, без сумм.
-                'awaiting_payment' => $ready && !$settled && $order->handover_state === null,
+                'awaiting_payment' => $order->stage === 'payment' && $ready && !$settled && $order->handover_state === null,
                 'method' => $order->handover_method, 'state' => $order->handover_state,
                 'inbound' => $order->inbound_state,
                 'marks' => Handover::marks($order, $ready && $settled),
@@ -200,6 +199,7 @@ class OrderController
             ...($admin ? ['requests' => self::requests(($card['kind'] ?? '') === 'request' ? $card['id'] : null), 'heard' => RequestController::HEARD] : []),
             'services' => Workflow::SERVICES,
             'stages' => Workflow::STAGES,
+            'pastStages' => Workflow::PAST,
             'meetingStatuses' => Fittings::STATUSES,
             'decisions' => Fittings::DECISIONS,
             'methods' => Handover::METHODS,
@@ -217,10 +217,10 @@ class OrderController
         ])->values()->all();
     }
 
-    /** Новые заявки, последние сверху, затем 20 последних закрытых и открытая сейчас. */
+    /** Новые заявки и согласование, последние сверху, затем 20 последних закрытых и открытая сейчас. */
     private static function requests(?int $opened): array
     {
-        $rows = DB::table('order_requests')->where('status', 'new')->orderByDesc('id')->get()
+        $rows = DB::table('order_requests')->whereIn('status', RequestController::OPEN)->orderByDesc('id')->get()
             ->concat(DB::table('order_requests')->where('status', 'closed')->orderByDesc('handled_at')->limit(20)->get());
         if ($opened && !$rows->contains('id', $opened)) {
             $rows->push(DB::table('order_requests')->find($opened));
@@ -239,6 +239,7 @@ class OrderController
             'consent_pd_at' => $row->consent_pd_at, 'consent_pd_version' => $row->consent_pd_version,
             'consent_marketing_at' => $row->consent_marketing_at,
             'no_telegram' => (bool) $row->no_telegram,
+            'notes' => $row->notes, 'admin_notes' => $row->admin_notes,
             'notices' => $notices->get($row->id, collect()),
             'files' => self::files($files->get($row->id, collect())),
         ])->values()->all();
@@ -254,6 +255,7 @@ class OrderController
             'garment' => 'required|string|max:150',
             'service' => ['required', 'string', Rule::in(array_keys(Workflow::SERVICES))],
             'notes' => 'nullable|string|max:2000',
+            'admin_notes' => 'nullable|string|max:2000',
             'due' => 'required|date_format:Y-m-d',
             'price' => self::MONEY,
             'deposit' => self::MONEY,
@@ -271,29 +273,32 @@ class OrderController
         Billing::checkStages($data['service'], $data['price'], $data['deposit']);
 
         $orderId = DB::transaction(function () use ($request, $data, $requestId) {
-            // Заказ из заявки: заявка должна быть новой, иначе её уже приняли или закрыли.
+            // Заказ из заявки: она новая или на согласовании, иначе её уже приняли или закрыли.
             if ($requestId) {
                 $source = DB::table('order_requests')->lockForUpdate()->find($requestId);
                 abort_unless($source, 404);
-                if ($source->status !== 'new') {
+                if (!in_array($source->status, RequestController::OPEN, true)) {
                     Orders::reject('request_id', 'Заявка уже обработана, обновите страницу');
                 }
             }
             $uuid = Str::uuid()->toString();
+            $stage = Workflow::first($data['service']);
             $id = DB::table('orders')->insertGetId($data + [
                 'uuid' => $uuid,
-                'stage' => Workflow::FIRST,
+                'stage' => $stage,
                 // Вещь в ремонт ещё нужно получить от клиентки.
                 'inbound_state' => $data['service'] === 'repair' ? 'waiting' : null,
                 'created_by' => $request->user()->id,
                 'created_at' => now(),
             ]);
             DB::table('order_stage_changes')->insert([
-                'order_id' => $id, 'from_stage' => null, 'to_stage' => Workflow::FIRST,
+                'order_id' => $id, 'from_stage' => null, 'to_stage' => $stage,
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
-            CrmSync::order($id, $uuid, Workflow::FIRST);
-            Notices::order($id);
+            CrmSync::order($id, $uuid, $stage);
+            // Письмо о заказе раньше счёта: у пошива первый счёт входит в него, см. Notices::invoice.
+            Notices::order($id, $stage === 'prepay');
+            Billing::auto(Orders::lock($id), $request->user()->id);
             if ($requestId) {
                 DB::table('order_requests')->where('id', $requestId)->update([
                     'status' => 'accepted', 'order_id' => $id,
@@ -322,8 +327,28 @@ class OrderController
                 'order_id' => $id, 'from_value' => $order->email, 'to_value' => $email,
                 'created_by' => $request->user()->id, 'created_at' => now(),
             ]);
+            if ($order->email === null) {
+                $order->email = $email;
+                Billing::auto($order, $request->user()->id); // Счёт ждал почту.
+            }
         });
         return redirect('/atelier/orders/'.$id);
+    }
+
+    /** «Комментарий мастеру» и «Заметки по заказу»: пишет администратор, заметки мастеру не передаются. */
+    public function notes(Request $request, int $id)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        abort_unless(DB::table('orders')->where('id', $id)->exists(), 404);
+        DB::table('orders')->where('id', $id)->update(self::noteFields($request));
+        return redirect('/atelier/orders/'.$id);
+    }
+
+    /** @return array{notes:?string,admin_notes:?string} */
+    public static function noteFields(Request $request): array
+    {
+        $data = $request->validate(['notes' => 'nullable|string|max:2000', 'admin_notes' => 'nullable|string|max:2000']);
+        return ['notes' => $data['notes'] ?? null, 'admin_notes' => $data['admin_notes'] ?? null];
     }
 
     public function stage(Request $request, int $id)
@@ -333,6 +358,8 @@ class OrderController
         $data = $request->validate([
             'from' => ['required', 'string', Rule::in($stages)],
             'to' => ['required', 'string', Rule::in($stages)],
+            // Цену доставки вносит администратор, когда выставляет последний счёт.
+            'delivery' => ['nullable', ...array_slice(self::MONEY, 1)],
         ]);
 
         DB::transaction(function () use ($request, $id, $data) {
@@ -346,34 +373,21 @@ class OrderController
             if ($order->stage !== $data['from']) {
                 Orders::reject('to', 'Стадия уже изменена, обновите страницу');
             }
-            if (!Workflow::allows($order->service, $order->stage, $data['to'])) {
-                Orders::reject('to', 'Такой переход не согласован');
+            $paid = Billing::paid($id);
+            if (!in_array($data['to'], Workflow::moves($order, $paid, Orders::meetings($id), $request->user()->isAdmin()), true)) {
+                Orders::reject('to', 'Сейчас в эту стадию перевести нельзя');
             }
-            Orders::moveStage($order, $data['to'], $request->user()->id);
-        });
-        return self::home($request, $id);
-    }
-
-    /** Возврат последнего действующего перехода. В истории остаются обе записи. */
-    public function undo(Request $request, int $id)
-    {
-        abort_unless($request->user()->canMoveStages(), 403);
-        $change = (int) $request->validate(['change' => 'required|integer|min:1'])['change'];
-
-        DB::transaction(function () use ($request, $id, $change) {
-            $order = Orders::lock($id);
-            $history = DB::table('order_stage_changes')->where('order_id', $id)->orderBy('id')->get();
-            if ($history->contains('reverts_id', $change)) {
-                return; // Повтор того же возврата не создаёт новую запись.
+            if ($data['to'] === 'payment' && $order->handover_method === 'delivery') {
+                if (!isset($data['delivery'])) {
+                    Orders::reject('delivery', 'Укажите стоимость доставки');
+                }
+                Billing::ensureIdle($id, 'to');
+                Billing::setDelivery($order, max(self::kopecks($data['delivery']), $paid - $order->price, 0));
+                if (Billing::balance($order, $paid) <= 0) {
+                    Orders::reject('delivery', 'Доплачивать нечего, вещь можно отправлять');
+                }
             }
-            if (Orders::closed($order)) {
-                Orders::reject('change', 'Заказ закрыт: изделие выдано или заказ отменён');
-            }
-            $top = Workflow::undoable($history);
-            if (!$top || $top->id !== $change || $top->to_stage !== $order->stage) {
-                Orders::reject('change', 'Стадия уже изменена, обновите страницу');
-            }
-            Orders::moveStage($order, $top->from_stage, $request->user()->id, $top->id);
+            Orders::move($order, $data['to'], $request->user()->id);
         });
         return self::home($request, $id);
     }

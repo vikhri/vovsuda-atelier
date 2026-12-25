@@ -50,11 +50,7 @@ function run(action: string) {
     act.reset()
   } })
 }
-const record = () => result.post(url() + '/' + current.value!.id + '/outcome', { preserveScroll: true, onSuccess() {
-  const again = result.decision === 'again'
-  result.reset()
-  if (again && props.order.can_meet) ask('meet')
-} })
+const record = () => result.post(url() + '/' + current.value!.id + '/outcome', { preserveScroll: true, onSuccess: () => result.reset() })
 const offer = () => propose.post(url(), { preserveScroll: true, onSuccess: () => propose.reset() })
 
 const wish = computed(() => current.value?.status === 'reschedule' ? current.value.history.at(-1)?.note : null)
@@ -73,8 +69,8 @@ const moved = (meeting: Meeting) => [...new Set(meeting.history.map(h => h.start
 
         <form v-if="current.decisions.length" @submit.prevent="record">
           <div class="field">
-            <label for="s-outcome">Правки после примерки</label>
-            <textarea id="s-outcome" v-model="result.outcome" class="textarea" rows="3" maxlength="2000" required
+            <label for="s-outcome">Правки после примерки <span v-if="result.decision === 'done'" class="opt">— если есть</span></label>
+            <textarea id="s-outcome" v-model="result.outcome" class="textarea" rows="3" maxlength="2000" :required="result.decision !== 'done'"
               placeholder="Например: талия −1 см, рукав короче на 1,5 см"></textarea>
           </div>
           <fieldset>

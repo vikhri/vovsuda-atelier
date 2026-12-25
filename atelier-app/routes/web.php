@@ -73,6 +73,7 @@ Route::prefix('atelier')->group(function () {
         Route::get('requests/{id}', [OrderController::class, 'request'])->whereNumber('id');
         Route::post('orders', [OrderController::class, 'store']);
         Route::post('orders/{id}/email', [OrderController::class, 'email'])->whereNumber('id');
+        Route::post('orders/{id}/notes', [OrderController::class, 'notes'])->whereNumber('id');
         Route::post('orders/{id}/invoices', [BillingController::class, 'invoice'])->whereNumber('id');
         Route::post('orders/{id}/invoices/{invoice}/revoke', [BillingController::class, 'revoke'])->whereNumber(['id', 'invoice']);
         Route::post('orders/{id}/price', [BillingController::class, 'price'])->whereNumber('id');
@@ -86,7 +87,6 @@ Route::prefix('atelier')->group(function () {
         Route::post('orders/{id}/crm/customer', [CrmController::class, 'customer'])->whereNumber('id');
         Route::post('notices/{id}/retry', [NoticeController::class, 'retry'])->whereNumber('id');
         Route::post('orders/{id}/stage', [OrderController::class, 'stage'])->whereNumber('id');
-        Route::post('orders/{id}/stage/undo', [OrderController::class, 'undo'])->whereNumber('id');
         Route::post('orders/{id}/meetings', [MeetingController::class, 'store'])->whereNumber('id');
         Route::post('orders/{id}/meetings/{meeting}/status', [MeetingController::class, 'status'])->whereNumber(['id', 'meeting']);
         Route::post('orders/{id}/meetings/{meeting}/outcome', [MeetingController::class, 'outcome'])->whereNumber(['id', 'meeting']);
@@ -96,6 +96,7 @@ Route::prefix('atelier')->group(function () {
         Route::post('orders/{id}/handover/shipment', [HandoverController::class, 'shipment'])->whereNumber('id');
         Route::get('requests/{id}/files/{file}', [RequestController::class, 'file'])->whereNumber(['id', 'file']);
         Route::post('requests/{id}/status', [RequestController::class, 'status'])->whereNumber('id');
+        Route::post('requests/{id}/notes', [RequestController::class, 'notes'])->whereNumber('id');
         Route::get('staff', [StaffController::class, 'index']);
         Route::post('staff', [StaffController::class, 'invite']);
         Route::post('staff/{id}/link', [StaffController::class, 'link'])->whereNumber('id');

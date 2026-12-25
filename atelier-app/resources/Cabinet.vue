@@ -70,9 +70,9 @@ const empty = computed(() => !props.orders.length && !props.requests.length)
                 <h3 class="oname">{{ request.garment }}</h3>
                 <div class="ometa">Заявка № {{ request.id }} · {{ services[request.service] ?? request.service }} · отправлена {{ day(request.sent) }}</div>
                 <div v-if="request.closed" class="onext">Заказ не оформлен. Если вопрос ещё актуален, позвоните: <a :href="TEL">{{ PHONE }}</a>.</div>
-                <div v-else class="onext">Позвоним, чтобы обсудить детали, сроки и стоимость. Когда оформим заказ, он появится здесь.</div>
+                <div v-else class="onext">{{ request.talk ? 'Обсуждаем с вами детали, сроки и стоимость.' : 'Позвоним, чтобы обсудить детали, сроки и стоимость.' }} Когда оформим заказ, он появится здесь.</div>
               </div>
-              <span class="tag" :class="{ light: request.closed }">{{ request.closed ? 'Заявка закрыта' : 'Заявка на рассмотрении' }}</span>
+              <span class="tag" :class="{ light: request.closed }">{{ request.closed ? 'Заявка закрыта' : request.talk ? 'Согласуем детали' : 'Заявка на рассмотрении' }}</span>
             </div>
           </template>
         </div>

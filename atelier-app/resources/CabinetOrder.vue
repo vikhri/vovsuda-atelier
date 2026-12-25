@@ -59,13 +59,17 @@ onMounted(() => { if (new URLSearchParams(location.search).has('oplata')) check(
 onUnmounted(() => clearTimeout(timer))
 watch(() => props.order.paid, (now, before) => { if (now > before) said.value = 'Оплата получена. Спасибо!' })
 
-/** Путь изделия по публичным статусам: внутренние стадии ателье клиенту не показываем. */
+/** Путь изделия по публичным статусам. Примерка в ремонте видна, только если она есть. */
 const steps = computed(() => {
-  const { service, handover_method, status } = props.order
-  const list = [['waiting', service === 'repair' ? 'Ждём вещь в ателье' : 'Заказ оформлен'], ['work', props.statuses.work], ['ready', 'Готово'],
-    ...(handover_method === 'delivery' ? ['sent', 'delivered'] : ['issued']).map(key => [key, props.statuses[key]])]
-  const now = list.findIndex(([key]) => key === status)
-  return list.map(([, title], index) => ({ title, state: index < now || (index === now && finished(props.order)) ? 'done' : index === now ? 'now' : '' }))
+  const { service, handover_method, status, meetings, paid, deposit } = props.order
+  const repair = service === 'repair'
+  const list = [repair ? ['waiting', 'Ждём вещь'] : ['prepay', 'Предоплата'], ['work', props.statuses.work],
+    ...(!repair || meetings.length || status === 'fitting' ? [['fitting', 'Примерка']] : []), ['ready', 'Готово'], ['payment', 'Оплата'],
+    ...(handover_method === 'delivery' ? [['sent', 'В доставке'], ['delivered', props.statuses.delivered]] : [['issued', props.statuses.issued]])]
+  const now = list.findIndex(([key]) => key === (['paid', 'packing'].includes(status) ? 'payment' : status))
+  // Работу могли начать и без предоплаты: тогда этот шаг не отмечен.
+  return list.map(([key, title], index) => ({ title, state: index < now || (index === now && finished(props.order))
+    ? key === 'prepay' && paid < deposit ? '' : 'done' : index === now ? 'now' : '' }))
 })
 /** Чего ждать, когда от клиента ничего не нужно. */
 const now = computed(() => {
@@ -73,8 +77,12 @@ const now = computed(() => {
   const delivery = handover_method === 'delivery'
   if (status === 'cancelled') return ['Заказ отменён', props.order.refunds.length ? 'Возврат денег — ниже, в разделе «Оплата».' : 'Если это ошибка, позвоните в ателье.']
   if (status === 'waiting') return ['Ждём вещь в ателье', 'Начнём, когда вещь будет у нас. О времени договоритесь с администратором.']
-  if (status === 'ready') return balance > 0 ? ['Изделие готово', 'Осталось оплатить заказ. Счёт появится здесь, мы пришлём письмо.']
-    : delivery ? ['Изделие готово', 'Передадим его в доставку и напишем вам.'] : ['Можно забирать', 'О времени договоритесь с администратором ателье.']
+  if (status === 'prepay' || status === 'payment') return [props.statuses[status], 'Счёт появится здесь, мы пришлём письмо.']
+  if (status === 'fitting') return ['Ожидается примерка', 'Предложим время и напишем вам.']
+  if (status === 'ready' && balance > 0) {
+    return ['Изделие готово', delivery ? 'Посчитаем доставку и пришлём счёт.' : 'Приходите посмотреть. Остаток оплатите, когда всё проверите.']
+  }
+  if (['ready', 'paid', 'packing'].includes(status)) return delivery ? ['Изделие готово', 'Передадим его в доставку и напишем вам.'] : ['Можно забирать', 'О времени договоритесь с администратором ателье.']
   if (status === 'sent') return ['Передано в доставку', 'Изделие уже в пути.']
   if (finished(props.order)) return ['Вопрос по посадке?', 'Позвоните или напишите в ателье, контакты ниже.']
   return ['В работе', 'Когда понадобится примерка, предложим время.']
