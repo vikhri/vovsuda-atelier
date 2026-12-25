@@ -181,12 +181,28 @@ class BillingController
     {
         $data = $request->validate(['invoice' => 'required|integer', 'terms' => 'boolean']);
         $email = $request->session()->get(ClientController::SESSION);
+        $url = self::start($id, $data, fn (object $order) => $order->email === $email, false);
+        // Со страницы оплаты возвращаемся к этому же заказу.
+        $request->session()->put(ClientController::PAYING, $id);
+        return $url ? Inertia::location($url) : redirect('/atelier/kabinet/orders/'.$id);
+    }
+
+    /**
+     * Начать или продолжить оплату счёта, который клиент видел на экране. Согласие с условиями — здесь же.
+     *
+     * @param array{invoice:int|string,terms?:bool|string} $data
+     * @param callable(object): bool $own заказ всё ещё доступен этому клиенту, иначе 404
+     * @param bool $link платят по ссылке из письма, а не из кабинета
+     * @return ?string адрес страницы ЮKassa; null — счёт уже оплачен
+     */
+    public static function start(int $id, array $data, callable $own, bool $link): ?string
+    {
         if (!Yookassa::enabled()) {
             Orders::reject('pay', 'Онлайн-оплата пока недоступна');
         }
         try {
-            $url = Billing::pay($id, function (object $order) use ($data, $email) {
-                abort_unless($order->email === $email, 404);
+            return Billing::pay($id, function (object $order) use ($data, $own, $link) {
+                abort_unless($own($order), 404);
                 $invoice = Billing::open($order->id);
                 if ($order->cancelled_at !== null || $invoice?->id !== (int) $data['invoice']) {
                     Orders::reject('pay', 'Счёт изменился, обновите страницу');
@@ -195,17 +211,14 @@ class BillingController
                     if (!($data['terms'] ?? false)) {
                         Orders::reject('pay', 'Подтвердите условия заказа');
                     }
-                    Terms::accept($order, $email);
+                    Terms::accept($order, $link);
                 }
                 return $invoice;
-            });
+            }, $link);
         } catch (YookassaError $e) {
             Log::warning('ЮKassa: '.$e->getMessage());
             Orders::reject('pay', 'Не получилось открыть оплату. Попробуйте ещё раз через пару минут');
         }
-        // Со страницы оплаты возвращаемся к этому же заказу.
-        $request->session()->put(ClientController::PAYING, $id);
-        return $url ? Inertia::location($url) : redirect('/atelier/kabinet/orders/'.$id);
     }
 
     /** Клиентка вернулась со страницы оплаты: узнать итог, не дожидаясь уведомления. */
@@ -213,6 +226,13 @@ class BillingController
     {
         abort_unless(DB::table('orders')->where('id', $id)
             ->where('email', $request->session()->get(ClientController::SESSION))->exists(), 404);
+        self::ask($id);
+        return redirect('/atelier/kabinet/orders/'.$id);
+    }
+
+    /** Спросить ЮKassa о начатой оплате. Не ответила — итог узнает atelier:payments. */
+    public static function ask(int $id): void
+    {
         $invoice = Billing::open($id);
         $attempt = $invoice ? Billing::live($invoice->id) : null;
         if ($attempt?->yookassa_id) {
@@ -222,7 +242,6 @@ class BillingController
                 Log::warning('ЮKassa: '.$e->getMessage());
             }
         }
-        return redirect('/atelier/kabinet/orders/'.$id);
     }
 
     /**

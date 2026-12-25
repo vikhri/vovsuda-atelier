@@ -21,7 +21,6 @@ await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve))
 const host = '127.0.0.1:' + socket.address().port
 await new Promise(resolve => socket.close(resolve))
 let base = 'http://' + host + '/atelier'
-kassa.back = base + '/oplata'
 // Лимиты загрузки как на стенде: 5 файлов по 10 МБ.
 const server = spawn('php', ['-d', 'upload_max_filesize=10M', '-d', 'post_max_size=60M', '-S', host, '-t', 'public', 'public/index.php'], { env })
 server.stderr.on('data', data => {
@@ -2108,6 +2107,166 @@ try {
   assert.equal(mails(mine).length, 1)
   await client.context().close()
 
+  {
+    // #81: оплата по ссылке из письма без входа.
+    const garment = 'Платье по ссылке ' + tag, customer = 'Секретная Ссылкина', email = 'ssylka-' + tag + '@example.test'
+    assert.equal(await post(admin, '/orders', { customer, phone: '+70000000081', email, garment, service: 'pattern',
+      due: '2031-08-01', price: '20000', deposit: '10000', notes: 'Секретная заметка' }), 302)
+    const id = (await queue(admin)).find(o => o.garment === garment).id
+    const linkIn = (to, index = -1) => qp(mails(to).at(index)).match(/\/atelier(\/oplata\/[A-Za-z0-9]{48})\s/)?.[1]
+    const plain = text => text.replace(/\u00a0/g, ' ')
+    await notify(later())
+    const link = linkIn(email)
+    assert(link, qp(mails(email).at(-1)))
+
+    // Открытие ничего не создаёт, cookie не ставит и личного не показывает.
+    const created = kassa.payments.length, asked = kassa.log.length
+    for (const query of ['', '?itog=1']) {
+      const seen = await fetch(base + link + query), html = plain(await seen.text())
+      assert.equal(seen.status, 200)
+      assert.deepEqual([seen.headers.get('set-cookie'), seen.headers.get('referrer-policy'), seen.headers.get('x-robots-tag')],
+        [null, 'no-referrer', 'noindex, nofollow'])
+      assert(seen.headers.get('cache-control').includes('no-store'))
+      assert(html.includes('Заказ № ' + id) && html.includes(garment) && html.includes('10 000 ₽') && html.includes('Условия заказа'))
+      assert(!html.includes(email) && !/Секретная|0000081|data-page|2031/.test(html), html)
+    }
+    assert.deepEqual([kassa.payments.length, kassa.log.length, (await billing(id)).terms_at, (await billing(id)).invoice.paying], [created, asked, null, false])
+    // Неверная ссылка и ссылка в другом регистре — 404.
+    const swapped = link.replace(/[A-Za-z0-9]{48}$/, t => t.replace(/[a-z]/i, c => c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()))
+    for (const bad of ['/oplata/' + 'x'.repeat(48), swapped, link + 'a']) assert.equal((await fetch(base + bad)).status, 404)
+
+    const send = (path, fields) => fetch(base + path, { method: 'POST', body: new URLSearchParams(fields), redirect: 'manual' })
+    // Без согласия и по чужому счёту оплата не начинается.
+    const first = (await billing(id)).invoice.id
+    const refused = await send(link, { invoice: first })
+    assert.deepEqual([refused.status, (await refused.text()).includes('Подтвердите условия заказа')], [422, true])
+    const foreign = await crmless('Чужой счёт')
+    await go(foreign, 'payment')
+    assert.equal((await send(link, { invoice: (await billing(foreign)).invoice.id, terms: 1 })).status, 422)
+    // Цена изменилась, пока страница была открыта: платежа и согласия нет, видна новая сумма.
+    const guest = await fresh()
+    await guest.setViewportSize({ width: 360, height: 800 })
+    await guest.goto(base + link)
+    await guest.getByText('Согласен(на) с условиями').click()
+    assert.equal(await post(admin, '/orders/' + id + '/price', { price: '30000', deposit: '15000' }), 302)
+    await guest.getByRole('button', { name: /^Оплатить 10/ }).click()
+    await guest.getByText('Счёт изменился. Проверьте сумму').waitFor()
+    await guest.getByRole('button', { name: /^Оплатить 15/ }).waitFor()
+    assert.deepEqual([kassa.payments.length, (await billing(id)).terms_at], [created, null])
+    assert(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+
+    // Полный путь без входа: условия, ЮKassa, возврат на ту же страницу, итог.
+    await guest.getByText('Согласен(на) с условиями').click()
+    await guest.getByRole('button', { name: /^Оплатить/ }).click()
+    await guest.getByRole('heading', { name: 'Оплата 15000.00' }).waitFor()
+    assert.equal(kassa.payments.length, created + 1)
+    assert((await billing(id)).terms_at)
+    // Ушли, не заплатив: можно продолжить тот же платёж.
+    await guest.goto(base + link)
+    await guest.getByText('Оплата уже начата').waitFor()
+    await guest.getByRole('button', { name: /^Продолжить оплату/ }).click()
+    await guest.getByRole('heading', { name: 'Оплата 15000.00' }).waitFor()
+    assert.equal(kassa.payments.length, created + 1)
+    await guest.getByRole('link', { name: 'Заплатить' }).click()
+    await guest.getByRole('heading', { name: 'Оплачено' }).waitFor()
+    assert.equal(guest.url(), base + link)
+    assert.equal((await guest.context().cookies()).length, 0)
+    assert.deepEqual([(await billing(id)).paid, (await byId(admin, id)).stage], [1500000, 'work'])
+    assert.equal(await cabinet(guest), 302)
+    const late = await send(link, { invoice: first, terms: 1 })
+    assert.deepEqual([late.status, (await late.text()).includes('<h1>Оплачено</h1>')], [200, true])
+
+    // Второй счёт: та же ссылка, условия уже приняты. Начали в кабинете, продолжили по ссылке в другом браузере.
+    await go(id, 'ready', 'payment')
+    await notify(later())
+    assert.equal(linkIn(email), link)
+    const buyer = await fresh()
+    await askCode(buyer, email)
+    await buyer.getByLabel('Код из письма').fill(await codeOf(email, mails(email).length))
+    await buyer.getByRole('button', { name: 'Войти' }).click()
+    await buyer.getByRole('button', { name: 'Выйти' }).waitFor()
+    // Ответ потерялся: повтор с того же ключа по ссылке проходит.
+    kassa.fault = 'lost'
+    assert.equal(await post(buyer, '/kabinet/orders/' + id + '/pay', { invoice: (await billing(id)).invoice.id }), 422)
+    kassa.fault = null
+    await guest.goto(base + link)
+    assert.equal(await guest.getByText('Условия заказа').count(), 0)
+    await guest.getByRole('button', { name: /^Оплатить/ }).click()
+    await guest.getByRole('heading', { name: 'Оплата 15000.00' }).waitFor()
+    assert.equal(kassa.payments.length, created + 2)
+    // Срок вышел: возврат без входа, платить можно снова.
+    await guest.getByRole('link', { name: 'Срок истёк' }).click()
+    await guest.getByRole('button', { name: /^Оплатить/ }).waitFor()
+    assert.equal(guest.url(), base + link)
+    // Из кабинета по-прежнему возвращаемся в кабинет.
+    await buyer.goto(base + '/kabinet/orders/' + id)
+    await buyer.getByRole('button', { name: /^Оплатить/ }).click()
+    await buyer.getByRole('link', { name: 'Срок истёк' }).click()
+    await buyer.waitForURL(base + '/kabinet/orders/' + id + '**')
+    // Начали по ссылке, продолжили в кабинете: итог на странице ссылки, вход цел.
+    await guest.getByRole('button', { name: /^Оплатить/ }).click()
+    await guest.getByRole('heading', { name: 'Оплата 15000.00' }).waitFor()
+    await buyer.goto(base + '/kabinet/orders/' + id)
+    await buyer.getByRole('button', { name: /^Продолжить оплату/ }).click()
+    await buyer.getByRole('link', { name: 'Заплатить' }).click()
+    await buyer.getByRole('heading', { name: 'Оплачено' }).waitFor()
+    assert.equal(buyer.url(), base + link)
+    assert.equal((await cabinet(buyer)).email, email)
+
+    // Ссылки из почты на другом сайте: cookie с переходом не приходит, но вход остаётся.
+    const fromMail = async (page, path) => {
+      await page.goto(kassa.site + '/mail?to=' + encodeURIComponent(base + path))
+      await page.getByRole('link', { name: 'Ссылка' }).click()
+    }
+    const before = (await buyer.context().cookies()).find(c => c.name === 'vovsuda_atelier_testing').value
+    await fromMail(buyer, link)
+    await buyer.getByRole('heading', { name: 'Оплачено' }).waitFor()
+    assert.equal((await buyer.context().cookies()).find(c => c.name === 'vovsuda_atelier_testing').value, before)
+    assert.equal((await cabinet(buyer)).email, email)
+    await fromMail(buyer, '/kabinet')
+    await buyer.getByRole('button', { name: 'Выйти' }).waitFor()
+    await fromMail(buyer, '/kabinet/orders/' + id)
+    await buyer.getByRole('heading', { name: garment }).waitFor()
+    // Без входа ссылка в кабинет ведёт на вход, как и раньше.
+    await fromMail(guest, '/kabinet')
+    await guest.getByRole('button', { name: 'Получить код' }).waitFor()
+    await buyer.context().close()
+
+    // Отозван, отменён, снова открыт: что видно по ссылке. Для ремонта условий нет.
+    const other = await crmless('По ссылке')
+    await go(other, 'payment')
+    const last = async () => plain(await (await fetch(base + otherLink)).text())
+    await notify(later())
+    const otherLink = linkIn(payerMail)
+    assert(otherLink && otherLink !== link)
+    assert((await last()).includes('Оплатить 1 000 ₽') && !(await last()).includes('Условия заказа'))
+    assert.equal((await send(link, { invoice: (await billing(other)).invoice.id })).status, 200)
+    assert.equal((await billing(other)).invoice.paying, false)
+    assert.equal(await post(admin, '/orders/' + other + '/invoices/' + (await billing(other)).invoice.id + '/revoke', {}), 302)
+    assert((await last()).includes('<h1>Платить не нужно</h1>') && !(await last()).includes('<form'))
+    assert.equal(await bill(other), 302)
+    assert((await last()).includes('Оплатить 1 000 ₽'))
+    // Почту сменили: прежняя ссылка не действует и после возврата прежней почты.
+    assert.equal(await post(admin, '/orders/' + other + '/email', { email: 'drugoi-' + tag + '@example.test' }), 302)
+    assert.equal((await fetch(base + otherLink)).status, 404)
+    assert.equal((await send(otherLink, { invoice: (await billing(other)).invoice.id })).status, 404)
+    assert.equal((await send(otherLink + '/itog', {})).status, 404)
+    assert.equal(await post(admin, '/orders/' + other + '/email', { email: payerMail }), 302)
+    assert.equal((await fetch(base + otherLink)).status, 404)
+    const dropped = await crmless('Отмена по ссылке')
+    await go(dropped, 'payment')
+    await notify(later())
+    const droppedLink = linkIn(payerMail)
+    assert.equal(await post(admin, '/orders/' + dropped + '/cancel', { reason: 'Отказ' }), 302)
+    const gone = await (await fetch(base + droppedLink)).text()
+    assert(gone.includes('<h1>Платить не нужно</h1>') && gone.includes('Заказ отменён.') && !gone.includes('<form'))
+    // Число запросов ограничено.
+    let limited = 0
+    for (let i = 0; i < 70 && !limited; i++) limited = (await fetch(base + '/oplata/' + 'x'.repeat(48))).status === 429 ? 1 : 0
+    assert.equal(limited, 1)
+    await guest.context().close()
+  }
+
   await notify(later())
   // Клиентка просит перенос: письмо команде с пожеланием, без её контактов. Мастеру не пишем.
   const teamMail = mails('admin@atelier.test').map(qp).find(text => text.includes('по заказу № ' + ownOrder.id + ':'))
@@ -2552,7 +2711,8 @@ try {
     assert.equal(mails(sewn.email).length, 0)
     await notify(later())
     assert.deepEqual(subjects(sewn.email), ['Заказ № ' + sewn.id + ' оформлен'])
-    assert(text(sewn.email).includes('Чтобы мы начали работу, оплатите первый этап: 200 ₽. Счёт уже в кабинете.'), text(sewn.email))
+    assert(text(sewn.email).includes('Чтобы мы начали работу, оплатите первый этап: 200 ₽. Входить в кабинет не нужно:'), text(sewn.email))
+    assert(text(sewn.email).includes('http://127.0.0.1:8123/atelier/oplata/'), text(sewn.email))
     await settle(sewn.id)
     await notify(later())
     assert.equal(mails(sewn.email).length, 1)

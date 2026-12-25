@@ -7,7 +7,7 @@ export async function startKassa() {
   // fault: 'down' — отказ до обработки, 'lost' — платёж создан, но ответ потерян.
   // refund: чем ЮKassa ответит на возврат — succeeded, pending, canceled или 'reject' (отказ создать).
   // receipt: чем закончится регистрация чека — succeeded, pending, canceled или 'reject' (отказ создать закрывающий).
-  const kassa = { payments: [], refunds: [], receipts: [], keys: new Map(), log: [], bodies: [], fault: null, refund: 'succeeded',
+  const kassa = { payments: [], refunds: [], receipts: [], keys: new Map(), sent: new Map(), log: [], bodies: [], fault: null, refund: 'succeeded',
     receipt: 'succeeded' }
   const fail = (code, name) => [code, { type: 'error', id: randomUUID(), code: name, description: name }]
 
@@ -98,7 +98,8 @@ export async function startKassa() {
     if (method === 'POST' && path === '/v3/payments') {
       const key = headers['idempotence-key'], data = JSON.parse(body)
       if (!key || key.length > 64) return fail(400, 'invalid_request')
-      if (kassa.keys.has(key)) return [200, kassa.keys.get(key)]
+      // Повтор с тем же ключом, но другим содержимым ЮKassa отклоняет.
+      if (kassa.keys.has(key)) return kassa.sent.get(key) === body ? [200, kassa.keys.get(key)] : fail(400, 'invalid_request')
       if (!/^\d+\.\d\d$/.test(data.amount.value) || data.amount.currency !== 'RUB' || data.capture !== true
         || data.confirmation.type !== 'redirect' || data.description.length > 128
         || (data.receipt && wrongReceipt(data.receipt, data.amount, ['full_prepayment']))) return fail(400, 'invalid_request')
@@ -107,6 +108,7 @@ export async function startKassa() {
         metadata: data.metadata, test: true, created_at: new Date().toISOString(), return_url: data.confirmation.return_url,
         confirmation: { type: 'redirect', confirmation_url: kassa.site + '/page/' + id } }
       kassa.payments.push(payment)
+      kassa.sent.set(key, body)
       kassa.keys.set(key, payment)
       return [200, payment]
     }
@@ -122,10 +124,14 @@ export async function startKassa() {
       const payment = kassa.payments.find(p => p.id === page[1])
       if (page[2]) {
         kassa.finish(payment, page[2] === '/ok' ? 'succeeded' : 'canceled')
-        return response.writeHead(302, { Location: kassa.back }).end()
+        return response.writeHead(302, { Location: payment.return_url }).end()
       }
       return response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
         .end(`<h1>Оплата ${payment.amount.value}</h1><a href="${pathname}/ok">Заплатить</a> <a href="${pathname}/no">Срок истёк</a>`)
+    }
+    // Письмо в почте на другом сайте: одна ссылка.
+    if (pathname === '/mail') {
+      return response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<a href="${searchParams.get('to')}">Ссылка</a>`)
     }
     kassa.log.push(request.method + ' ' + pathname)
     if (request.method === 'POST') kassa.bodies.push(JSON.parse(body))

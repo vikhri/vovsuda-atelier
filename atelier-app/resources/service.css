@@ -4,3 +4,12 @@
 @import './atelier.css';
 .service { min-height:100svh; display:grid; grid-template-rows:auto 1fr }
 .service .code { font-size:13px; letter-spacing:.14em; text-transform:uppercase; font-weight:500; color:var(--ink-2); margin-bottom:var(--s3) }
+.pay { max-width:520px }
+.pay dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:var(--s3) var(--s5); margin:var(--s5) 0 }
+.pay dt { color:var(--ink-2) }
+.pay dd { margin:0; overflow-wrap:anywhere }
+.pay dd small { display:block; color:var(--ink-2) }
+.pay .sum { font-size:24px; line-height:1.2 }
+.pay h2 { font-size:17px; font-weight:500 }
+.pay .note,.pay .err { margin-bottom:var(--s4) }
+.pay .note { color:var(--ink-2) }

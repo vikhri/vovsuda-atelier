@@ -28,7 +28,7 @@ final class NoticeTexts
         return ["Заказ № $order->id оформлен", array_values(array_filter([
             "Мы оформили заказ № $order->id: $order->garment. Планируемая дата выдачи — ".self::date($order->due).'.',
             $order->inbound_state === 'waiting' ? 'Ждём вашу вещь в ателье: '.self::ADDRESS.', '.self::HOURS.'. Записаться: '.self::PHONE.'.' : null,
-            $invoice ? 'Чтобы мы начали работу, оплатите первый этап: '.Terms::money($invoice->amount).'. Счёт уже в кабинете.' : null,
+            $invoice ? 'Чтобы мы начали работу, оплатите первый этап: '.Terms::money($invoice->amount).". Входить в кабинет не нужно:\n".self::payment($order) : null,
             "Стоимость, оплаты и примерки видны в кабинете:\n".self::cabinet(),
             'Для входа укажите эту почту, код придёт письмом.',
         ]))];
@@ -106,7 +106,7 @@ final class NoticeTexts
 
         return ["Счёт по заказу № $order->id", [
             "Мы выставили счёт по заказу № $order->id ($order->garment): ".Terms::money($invoice->amount).", $for.",
-            "Оплатить можно в кабинете:\n".self::cabinet(),
+            "Оплатить можно по ссылке, входить в кабинет не нужно:\n".self::payment($order),
         ]];
     }
 
@@ -143,6 +143,12 @@ final class NoticeTexts
     public static function letter(array $paragraphs, bool $team): string
     {
         return implode("\n\n", $team ? $paragraphs : ['Здравствуйте!', ...$paragraphs, "-- \nАтелье VOVSUDA"]);
+    }
+
+    /** Страница оплаты этого заказа, без входа. */
+    private static function payment(object $order): string
+    {
+        return url(PayLinkController::path($order->pay_token));
     }
 
     private static function cabinet(): string

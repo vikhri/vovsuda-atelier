@@ -5,7 +5,7 @@ namespace App;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Условия заказа с этапами, которые клиентка подтверждает в кабинете до первой оплаты.
+ * Условия заказа с этапами, которые клиентка подтверждает до первой оплаты: в кабинете или по ссылке из письма.
  * Текст согласован в #11, меняется только после согласования. У ремонта условий нет.
  */
 final class Terms
@@ -46,11 +46,13 @@ final class Terms
         return $accepted->isEmpty() ? null : $accepted->firstWhere('text', self::text($order))?->created_at;
     }
 
-    public static function accept(object $order, string $email): void
+    /** @param bool $link согласие дано по ссылке из письма, а не после входа по коду */
+    public static function accept(object $order, bool $link): void
     {
         if (self::accepted($order) === null) {
             DB::table('order_terms')->insert([
-                'order_id' => $order->id, 'text' => self::text($order), 'email' => $email, 'created_at' => now(),
+                'order_id' => $order->id, 'text' => self::text($order), 'email' => $order->email,
+                'via' => $link ? 'link' : 'code', 'created_at' => now(),
             ]);
         }
     }

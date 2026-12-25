@@ -1,7 +1,7 @@
 {{-- Страница без Vue, сессии и базы: ошибка или переход. --}}
 @php
     $staff = request()->is('atelier/orders*', 'atelier/requests*', 'atelier/staff*', 'atelier/notices*', 'atelier/login', 'atelier/invite*');
-    $cabinet = request()->is('atelier/kabinet*', 'atelier/oplata');
+    $cabinet = request()->is('atelier/kabinet*', 'atelier/oplata*');
     [$url, $label] = $staff ? ['/atelier/orders', 'К заказам'] : ($cabinet ? ['/atelier/kabinet', 'К моим заказам'] : ['/atelier/', 'На главную ателье']);
 @endphp
 <!doctype html>
@@ -32,12 +32,14 @@
             </nav>
         </header>
     @endif
+    @section('main')
     <main class="auth">
         <p class="code">@yield('code')</p>
         <h1>@yield('title')</h1>
         <p class="sub">@yield('text')</p>
         <a class="btn" href="@yield('url', $url)">@yield('label', $label)</a>
     </main>
+    @show
 </div>
 </body>
 </html>

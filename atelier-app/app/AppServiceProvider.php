@@ -70,6 +70,8 @@ class AppServiceProvider extends ServiceProvider
         // Оплата и проверка её итога: 60 в минуту на клиентку, страница сама спрашивает раз в 3 секунды.
         RateLimiter::for('atelier-pay', fn (Request $request) => Limit::perMinute(60)
             ->by((string) $request->session()->get(ClientController::SESSION, $request->ip())));
+        // Страница оплаты по ссылке из письма: без сессии, поэтому по адресу.
+        RateLimiter::for('atelier-pay-link', fn (Request $request) => Limit::perMinute(60)->by('pay-link|'.$request->ip()));
         // Кто вошёл, для шапки: имя (без имени — почта) и признак администратора.
         Inertia::share('me', fn () => ($user = Auth::user()) ? [
             'name' => $user->name ?: $user->email, 'admin' => $user->isAdmin(),
