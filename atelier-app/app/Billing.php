@@ -146,7 +146,17 @@ final class Billing
             'state' => 'open', 'created_by' => $by, 'created_at' => now(),
         ]);
         $same = $old && $old->kind === $next['kind'] && $old->amount === $next['amount'] && $old->delivery === $next['delivery'];
+        self::payLink($order);
         Notices::invoice($order->id, $invoice, $same ? $old->id : null);
+    }
+
+    /** Ссылка на оплату без входа: у заказа с открытым счётом она есть всегда. Меняется вместе с почтой, см. Orders::setEmail. */
+    private static function payLink(object $order): void
+    {
+        if ($order->pay_token === null) {
+            $order->pay_token = PayLinkController::token();
+            DB::table('orders')->where('id', $order->id)->update(['pay_token' => $order->pay_token]);
+        }
     }
 
     /**
@@ -358,7 +368,7 @@ final class Billing
      * Попытка оплаты открытого счёта: действующая или новая.
      * Вызывается в транзакции с заблокированным заказом.
      */
-    private static function attempt(object $order, object $invoice): object
+    private static function attempt(object $order, object $invoice, bool $link): object
     {
         $live = self::live($invoice->id);
         if (!$live) {
@@ -366,6 +376,8 @@ final class Billing
                 'uuid' => $uuid = Str::uuid()->toString(), 'invoice_id' => $invoice->id,
                 'amount' => $invoice->amount, 'state' => 'new', 'created_at' => now(),
                 'receipt' => Receipts::prepayment($order, $invoice),
+                // Адрес запоминаем: повтор с тем же ключом ЮKassa принимает только с тем же содержимым.
+                'back' => $link ? PayLinkController::path($order->pay_token).'?itog=1' : '/atelier/oplata?zakaz='.$order->pay_token,
             ]);
             $live = DB::table('payment_attempts')->where('uuid', $uuid)->first();
         }
@@ -376,21 +388,22 @@ final class Billing
      * Адрес страницы оплаты; null — счёт уже оплачен.
      *
      * @param callable $guard проверки в транзакции: получает заблокированный заказ, возвращает открытый счёт
+     * @param bool $link платят по ссылке из письма: вернуться нужно на её страницу, а не в кабинет
      * @throws YookassaError
      */
-    public static function pay(int $order, callable $guard): ?string
+    public static function pay(int $order, callable $guard, bool $link): ?string
     {
         // Второй круг — когда прежняя попытка в ЮKassa уже отменена и нужна новая.
         for ($i = 0; $i < 2; $i++) {
-            [$attempt, $invoice] = DB::transaction(function () use ($order, $guard) {
+            [$attempt, $invoice] = DB::transaction(function () use ($order, $guard, $link) {
                 $invoice = $guard($locked = Orders::lock($order));
-                return [self::attempt($locked, $invoice), $invoice];
+                return [self::attempt($locked, $invoice, $link), $invoice];
             });
             // Повтор запроса, ответ на который потерялся, идёт с тем же ключом и вернёт тот же платёж.
             $state = self::apply($attempt->uuid, $attempt->yookassa_id
                 ? Yookassa::payment($attempt->yookassa_id)
                 : Yookassa::create($attempt->uuid, $attempt->amount,
-                    "Ателье, заказ № $order. ".self::KINDS[$invoice->kind], url('/atelier/oplata'),
+                    "Ателье, заказ № $order. ".self::KINDS[$invoice->kind], url($attempt->back ?? '/atelier/oplata'),
                     $attempt->receipt ? json_decode($attempt->receipt, true) : null));
             if ($state === 'pending') {
                 return DB::table('payment_attempts')->where('uuid', $attempt->uuid)->value('url');

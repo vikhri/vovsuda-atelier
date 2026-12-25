@@ -151,13 +151,15 @@ final class Orders
         Billing::auto($order, $by);
     }
 
-    /** Почта для кабинета. Смена сразу меняет, кто видит заказ, и пишется в историю. */
+    /** Почта для кабинета. Смена сразу меняет, кто видит заказ, гасит ссылку на оплату из прежних писем и пишется в историю. */
     public static function setEmail(object $order, ?string $email, int $by, bool $log = true): void
     {
         if ($order->email === $email) {
             return; // Повтор не создаёт запись.
         }
-        DB::table('orders')->where('id', $order->id)->update(['email' => $email]);
+        $token = $email === null ? null : PayLinkController::token();
+        DB::table('orders')->where('id', $order->id)->update(['email' => $email, 'pay_token' => $token]);
+        $order->pay_token = $token;
         if ($log) {
             DB::table('order_email_changes')->insert([
                 'order_id' => $order->id, 'from_value' => $order->email, 'to_value' => $email,

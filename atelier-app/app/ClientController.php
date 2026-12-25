@@ -147,6 +147,10 @@ class ClientController
         $email = $request->session()->get(self::SESSION);
         // Возврат со страницы оплаты: сразу к оплачиваемому заказу.
         $paying = $request->has('oplata') ? $request->session()->get(self::PAYING) : null;
+        $order = PayLinkController::find($request->query('oplata'));
+        if ($order && $order->id !== $paying) {
+            return redirect(PayLinkController::path($order->pay_token).'?itog=1'); // Платили не из этого кабинета.
+        }
         if ($paying && self::own($email, $paying)) {
             return redirect('/atelier/kabinet/orders/'.$paying.'?oplata=1');
         }
