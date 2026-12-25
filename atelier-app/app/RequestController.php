@@ -2,6 +2,7 @@
 
 namespace App;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -33,6 +34,8 @@ class RequestController
     public const MAX_KB = 10240;
     /** Форму быстрее этого не заполнить, отправку раньше считаем ботом. */
     private const MIN_SECONDS = 3;
+    /** Сколько дней клиентка видит в кабинете заявку, закрытую без заказа. */
+    private const CLOSED_DAYS = 30;
     private const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 
     public function form(): Response
@@ -144,6 +147,16 @@ class RequestController
             'email' => $row?->email,
             'stand' => app()->environment('staging'),
         ]);
+    }
+
+    /**
+     * Заявки, которые видит в кабинете владелица почты: новые и недавно закрытые без заказа.
+     * Вместо принятой заявки показывается её заказ. По тем же заявкам пускает вход, см. ClientCodes::known.
+     */
+    public static function forClient(string $email): Builder
+    {
+        return DB::table('order_requests')->where('email', $email)->where(fn ($q) => $q->where('status', 'new')
+            ->orWhere(fn ($q) => $q->where('status', 'closed')->where('handled_at', '>', now()->subDays(self::CLOSED_DAYS))));
     }
 
     /** Имя файла для показа: без пути и управляющих символов, с расширением по типу. */

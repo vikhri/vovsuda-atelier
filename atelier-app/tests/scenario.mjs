@@ -751,8 +751,8 @@ try {
       headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token.value) } })
     return [response.status(), multipart.uuid]
   }
-  const direct = 'Прямая заявка ' + randomUUID().slice(0, 8)
-  const [created, key] = await apply({ garment: direct })
+  const direct = 'Прямая заявка ' + randomUUID().slice(0, 8), directMail = 'pryamaya-' + tag + '@example.test'
+  const [created, key] = await apply({ garment: direct, email: directMail })
   assert.equal(created, 302)
   assert.equal((await apply({ garment: direct }, [], false, key))[0], 302)
   const fake = { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('<?php echo 1;') }
@@ -782,6 +782,19 @@ try {
   assert.deepEqual(newestFirst, [...newestFirst].sort((a, b) => b - a))
   assert.deepEqual([sent.no_telegram, directRequest.no_telegram], [true, false])
 
+  // #61: заявка сразу видна в кабинете, вход — по почте из неё. Только своя и без контактов, пожеланий, файлов и цены.
+  const vera = await fresh()
+  await signIn(vera, veraMail)
+  await vera.getByRole('heading', { name: wanted }).waitFor()
+  await vera.getByText('Заявка на рассмотрении', { exact: true }).waitFor()
+  assert.equal(await vera.getByRole('link', { name: wanted }).count(), 0)
+  assert(await vera.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  const waiting = await cabinet(vera)
+  assert.deepEqual([waiting.orders, waiting.requests], [[], [{ id: requestId, garment: wanted, service: 'custom', closed: false,
+    sent: new Intl.DateTimeFormat('sv', { timeZone: 'Europe/Moscow' }).format(new Date(sent.created_at.replace(' ', 'T') + 'Z')) }]])
+  assert(!/Вера|000-00-07|Длина миди|2031|look|эскиз|мерки|uuid/.test(JSON.stringify(waiting)))
+  assert.equal((await vera.request.get(base + '/kabinet/orders/' + requestId + '/photo')).status(), 404)
+
   // Вложения: гостю — вход, мастеру до заказа — 403, администратору — файл с защитными заголовками.
   assert(!('requests' in (await (await master.request.get(base + '/orders', { headers: { 'X-Inertia': 'true' } })).json()).props))
   assert.equal((await guest.request.get(base + sent.files[0].url.slice('/atelier'.length), { maxRedirects: 0 })).status(), 302)
@@ -795,7 +808,33 @@ try {
   assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'new', to: 'closed' }), 302)
   assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'new', to: 'closed' }), 302)
   assert.equal((await requestsOf()).find(r => r.id === directRequest.id).status, 'closed')
+  // Закрытая без заказа видна в истории 30 дней. Потом её нет, и код на эту почту не уходит, а ответ прежний.
+  const denied = await fresh()
+  await signIn(denied, directMail)
+  await denied.getByRole('heading', { name: 'История' }).waitFor()
+  await denied.getByText('Заявка закрыта', { exact: true }).waitFor()
+  const handled = days => execFileSync('php', ['-r', `require 'vendor/autoload.php'; $app = require 'bootstrap/app.php';
+    $app->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap();
+    DB::table('order_requests')->where('id', ${directRequest.id})->update(['handled_at' => now()->subDays(${days})]);
+    DB::table('client_codes')->where('email', '${directMail}')->delete();`], { env })
+  handled(29)
+  assert.deepEqual((await cabinet(denied)).requests.map(r => [r.id, r.closed]), [[directRequest.id, true]])
+  handled(31)
+  assert.deepEqual((await cabinet(denied)).requests, [])
+  await denied.reload()
+  await denied.getByText('По этой почте заявок и заказов пока нет').waitFor()
+  await denied.getByRole('button', { name: 'Выйти' }).click()
+  await denied.getByRole('button', { name: 'Получить код' }).waitFor()
+  await askCode(denied, directMail)
+  await denied.waitForTimeout(500)
+  assert.equal(mails(directMail).length, 1)
   assert.equal(await post(admin, `/requests/${directRequest.id}/status`, { from: 'closed', to: 'new' }), 302)
+  // Вернули в новые — код снова приходит, и заявка опять на рассмотрении.
+  assert.equal(await post(denied, '/kabinet/kod', { email: directMail }), 302)
+  await denied.getByLabel('Код из письма').fill(await codeOf(directMail, 2))
+  await denied.getByRole('button', { name: 'Войти' }).click()
+  await denied.getByText('Заявка на рассмотрении', { exact: true }).waitFor()
+  await denied.context().close()
 
   // Заказ из заявки в интерфейсе администратора: поля переносятся, вложения видит мастер.
   await admin.goto(base + '/orders')
@@ -835,9 +874,13 @@ try {
   assert.deepEqual([made.attachments.length, made.reference, made.service], [2, 'https://example.test/look', 'custom'])
   assert.equal((await byId(admin, made.id)).email, veraMail)
   assert.equal((await master.request.get(base + made.attachments[0].url.slice('/atelier'.length))).status(), 200)
+  // В кабинете на месте заявки теперь заказ.
+  const settled = await cabinet(vera)
+  assert.deepEqual([settled.orders.map(o => o.id), settled.requests], [[made.id], []])
+  await vera.reload()
+  await vera.getByRole('link', { name: wanted }).waitFor()
+  assert.equal(await vera.getByText('Заявка на рассмотрении').count(), 0)
   // Клиент видит снимок из своей заявки. Если заказ передали на другую почту, прежнее вложение не открывается.
-  const vera = await fresh()
-  await signIn(vera, veraMail)
   const snap = '/kabinet/orders/' + made.id + '/photo'
   const photo = await vera.request.get(base + snap)
   assert.deepEqual([photo.status(), photo.headers()['content-type'], photo.headers()['x-content-type-options']], [200, 'image/png', 'nosniff'])
@@ -847,6 +890,8 @@ try {
   assert.equal((await vera.request.get(base + snap)).status(), 404)
   assert.equal((await payer.request.get(base + snap)).status(), 404)
   assert.equal((await cabinet(payer)).orders.find(o => o.id === made.id).photo, null)
+  const moved = await cabinet(vera)
+  assert.deepEqual([moved.orders, moved.requests], [[], []])
   assert.equal(await post(admin, '/orders/' + made.id + '/email', { email: veraMail }), 302)
   await vera.context().close()
   assert.equal(await post(admin, '/orders', { customer: 'Т', phone: '+70000000000', garment: 'Дубль', service: 'repair',
@@ -996,7 +1041,7 @@ try {
   // Письмо о заявке — без имени и изделия.
   await notify(later())
   const formMail = mails(veraMail).map(qp).find(text => text.includes('Мы получили вашу заявку № ' + requestId + '.'))
-  assert(formMail && !formMail.includes('Вера') && !formMail.includes(wanted))
+  assert(formMail && !formMail.includes('Вера') && !formMail.includes(wanted) && formMail.includes('http://127.0.0.1:8123/atelier/kabinet'))
   }
 
   if (part('cabinet')) {

@@ -102,8 +102,8 @@ function send() {
     <main class="req" @paste="add($event.clipboardData?.files)">
       <div class="req-main">
         <h1>Заявка в ателье</h1>
-        <p class="sub">Расскажите, что хотите сшить или поправить. Мы позвоним, чтобы договориться о консультации, и на ней
-          обсудим модель, сроки и стоимость.</p>
+        <p class="sub">Расскажите, что хотите сшить или поправить. Мы позвоним, чтобы обсудить
+          детали, сроки и стоимость.</p>
         <form ref="root" novalidate @submit.prevent="send">
           <fieldset :aria-describedby="form.errors.service ? 'e-service' : undefined">
             <legend>Что нужно сделать</legend>
@@ -139,7 +139,7 @@ function send() {
               <input id="email" v-model="form.email" class="input" type="email" autocomplete="email" required
                 :aria-invalid="!!form.errors.email" aria-describedby="e-email h-email">
               <FieldError v-if="form.errors.email" id="e-email">{{ errors.email }}</FieldError>
-              <span id="h-email" class="hint">По ней вы войдёте в кабинет и увидите заказ и примерки</span>
+              <span id="h-email" class="hint">По ней вы войдёте в кабинет и увидите заявку, заказ и примерки</span>
             </div>
           </div>
           <div class="field">
@@ -211,7 +211,7 @@ function send() {
       </div>
       <RequestLabel :service="services[form.service]" :repair="repair" :garment="form.garment" :customer="form.customer"
         :date="form.desired_date" :files="form.files.length" :link="!!form.reference_url">
-        Ярлык заполняется по мере ввода. Заказ оформим после консультации, и он появится в «Моих заказах».
+        Ярлык заполняется по мере ввода. После отправки заявка сразу появится в «Моих заказах».
       </RequestLabel>
     </main>
   </ClientShell>

@@ -3,10 +3,11 @@ import { computed } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
 import ClientShell from './ClientShell.vue'
 import Icon from './Icon.vue'
-import { finished, lowerTitle, openMeeting, photo, type ClientOrder, type ClientPage } from './client'
+import { finished, lowerTitle, openMeeting, photo, type ClientOrder, type ClientPage, type ClientRequest } from './client'
 import { day, meetingTitle, money, whenLong } from './format'
+import { PHONE, TEL } from './site/links'
 
-const props = defineProps<ClientPage & { orders: ClientOrder[] }>()
+const props = defineProps<ClientPage & { orders: ClientOrder[]; requests: ClientRequest[] }>()
 /** Что клиенту сделать или чего ждать. need — нужно его действие. */
 function next(order: ClientOrder): { need: boolean; text: string }[] {
   const meeting = openMeeting(order), list = []
@@ -17,8 +18,15 @@ function next(order: ClientOrder): { need: boolean; text: string }[] {
   return list
 }
 const need = (order: ClientOrder) => next(order).some(item => item.need)
-const sorted = computed(() => [...props.orders].sort((a, b) => Number(need(b)) - Number(need(a))))
-const groups = computed(() => [sorted.value.filter(o => !finished(o)), sorted.value.filter(finished)])
+type Row = { key: string; order?: ClientOrder; request?: ClientRequest }
+const orderRows = (test: (order: ClientOrder) => boolean): Row[] => props.orders.filter(test).map(order => ({ key: 'o' + order.id, order }))
+const requestRows = (closed: boolean): Row[] => props.requests.filter(r => r.closed === closed).map(request => ({ key: 'r' + request.id, request }))
+/** Сверху то, что ждёт клиента, затем заявки на рассмотрении и остальные заказы. Завершённое — в истории. */
+const groups = computed(() => [
+  [...orderRows(o => !finished(o) && need(o)), ...requestRows(false), ...orderRows(o => !finished(o) && !need(o))],
+  [...orderRows(finished), ...requestRows(true)],
+])
+const empty = computed(() => !props.orders.length && !props.requests.length)
 </script>
 
 <template>
@@ -29,29 +37,44 @@ const groups = computed(() => [sorted.value.filter(o => !finished(o)), sorted.va
           <h1>Мои заказы</h1>
           <div class="who">{{ email }} · <button class="link" @click="router.post('/atelier/kabinet/vyhod')">Выйти</button></div>
         </div>
-        <a v-if="orders.length" class="btn ghost" href="/atelier/zayavka">Новая заявка</a>
+        <a v-if="!empty" class="btn ghost" href="/atelier/zayavka">Новая заявка</a>
       </div>
-      <div v-if="!orders.length" class="empty-state">
-        <p>По этой почте заказов пока нет. Если вы оставили заявку, мы позвоним, чтобы договориться о консультации,
-          и после неё заказ появится здесь.</p>
+      <div v-if="empty" class="empty-state">
+        <p>По этой почте заявок и заказов пока нет. Заявка появится здесь сразу после отправки.
+          Если в ней указана другая почта, войдите по той почте.</p>
         <a class="btn" href="/atelier/zayavka">Оставить заявку</a>
       </div>
       <template v-for="(group, index) in groups" :key="index">
         <h2 v-if="index && group.length" class="group-title">История</h2>
         <div v-if="group.length" class="olist" :class="{ past: index }">
-          <Link v-for="order in group" :key="order.id" class="oitem" :href="'/atelier/kabinet/orders/' + order.id">
-            <div class="thumb">
-              <img v-if="photo(order)" :src="photo(order)!" alt="" loading="lazy">
-              <span v-else class="label"><span>№ {{ order.id }}</span></span>
+          <template v-for="{ key, order, request } in group" :key="key">
+            <Link v-if="order" class="oitem" :href="'/atelier/kabinet/orders/' + order.id">
+              <div class="thumb">
+                <img v-if="photo(order)" :src="photo(order)!" alt="" loading="lazy">
+                <span v-else class="label"><span>№ {{ order.id }}</span></span>
+              </div>
+              <div>
+                <h3 class="oname">{{ order.garment }}</h3>
+                <div class="ometa">№ {{ order.id }}{{ index ? '' : ' · выдача ' + day(order.due) }}</div>
+                <div v-for="item in next(order)" :key="item.text" class="onext" :class="{ need: item.need }">
+                  <Icon v-if="item.need" name="alert" small />{{ item.text }}</div>
+              </div>
+              <span class="tag" :class="{ light: index }">{{ statuses[order.status] }}</span>
+            </Link>
+            <div v-else-if="request" class="oitem">
+              <div class="thumb">
+                <img v-if="photo(request)" :src="photo(request)!" alt="" loading="lazy">
+                <span v-else class="label"><span>Заявка</span></span>
+              </div>
+              <div>
+                <h3 class="oname">{{ request.garment }}</h3>
+                <div class="ometa">Заявка № {{ request.id }} · {{ services[request.service] ?? request.service }} · отправлена {{ day(request.sent) }}</div>
+                <div v-if="request.closed" class="onext">Заказ не оформлен. Если вопрос ещё актуален, позвоните: <a :href="TEL">{{ PHONE }}</a>.</div>
+                <div v-else class="onext">Позвоним, чтобы обсудить детали, сроки и стоимость. Когда оформим заказ, он появится здесь.</div>
+              </div>
+              <span class="tag" :class="{ light: request.closed }">{{ request.closed ? 'Заявка закрыта' : 'Заявка на рассмотрении' }}</span>
             </div>
-            <div>
-              <h3 class="oname">{{ order.garment }}</h3>
-              <div class="ometa">№ {{ order.id }}{{ index ? '' : ' · выдача ' + day(order.due) }}</div>
-              <div v-for="item in next(order)" :key="item.text" class="onext" :class="{ need: item.need }">
-                <Icon v-if="item.need" name="alert" small />{{ item.text }}</div>
-            </div>
-            <span class="tag" :class="{ light: index }">{{ statuses[order.status] }}</span>
-          </Link>
+          </template>
         </div>
       </template>
     </main>

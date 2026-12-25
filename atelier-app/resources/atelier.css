@@ -396,7 +396,7 @@ summary .tag { justify-self:end }
 .olist { border-top:1px solid var(--ink) }
 .olist.past { border-top-color:var(--line) }
 .oitem { display:grid; grid-template-columns:88px minmax(0,1fr) auto; gap:var(--s5); align-items:center; padding:var(--s4) 0; border-bottom:1px solid var(--line); text-decoration:none }
-.oitem:hover .oname { text-decoration:underline; text-underline-offset:.22em; text-decoration-thickness:1px }
+a.oitem:hover .oname { text-decoration:underline; text-underline-offset:.22em; text-decoration-thickness:1px }
 .thumb { width:88px; aspect-ratio:3/4; background:#f4f4f2; overflow:hidden }
 .thumb img { width:100%; height:100%; object-fit:cover }
 .thumb .label { display:grid; place-items:center; height:100%; font-size:15px }
