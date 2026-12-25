@@ -1,92 +1,86 @@
 import { computed, ref } from 'vue'
-import { meetingTitle, when, type Order, type OrderRequest, type Titles } from './format'
+import type { IconName } from './Icon.vue'
+import { type Order, type OrderRequest, type Titles } from './format'
+import { problems, step } from './step'
 
-/** Разделы очереди. «Выдача» — готовое и отправленное, «Выданные» — всё, что закончено, включая отменённое. */
-export const TABS = { requests: 'Заявки', work: 'В работе', ready: 'Выдача', done: 'Выданные' }
-export type Tab = keyof typeof TABS
-export const tabOf = (order: Order): Tab => order.cancelled || ['issued', 'delivered'].includes(order.handover.state ?? '') ? 'done'
-  : order.stage === 'ready' || order.handover.state === 'sent' ? 'ready' : 'work'
+/** Колонка доски: стадия заказа, заявки до него и закрытые после. Цвет каждой — в atelier.css, [data-place]. */
+export type Place = string
+export const REQUESTS = 'requests', DONE = 'done'
+export const placeOf = (order: Order): Place =>
+  order.cancelled || ['issued', 'delivered'].includes(order.handover.state ?? '') ? DONE : order.stage
+export const orderTag = (order: Order, titles: Titles) => order.cancelled ? 'Отменён'
+  : order.handover.state ? titles.handoverStates[order.handover.state] : titles.stages[order.stage] ?? order.stage
 
-export type Row = {
-  key: string; url: string; tab: Tab; who: string; item: string; tag: string; light: boolean; due: string
-  alerts: string[]; info: string; search: string
+export type Tone = '' | 'soon' | 'late'
+export type Card = {
+  key: string; url: string; place: Place; title: string; who: string; no: string
+  due: string; tone: Tone; status: { text: string; icon: IconName; alert: boolean } | null
+  /** Закрытая заявка: стоит после новых и спрятана за кнопкой. */
+  old: boolean; order?: Order; request?: OrderRequest; search: string
 }
 
 const short = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short' })
 const full = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', year: 'numeric' })
-const date = (value: string) => {
-  const at = new Date(value.slice(0, 10) + 'T00:00:00')
-  // Год нужен только далёким датам.
-  return (Math.abs(at.getTime() - Date.now()) < 200 * 864e5 ? short : full).format(at).replace(' г.', '')
-}
+/** Год нужен только далёким датам. */
+const date = (at: Date) => (Math.abs(at.getTime() - Date.now()) < 200 * 864e5 ? short : full).format(at).replace(' г.', '')
+const local = (value: string) => new Date(value.slice(0, 10) + 'T00:00:00')
+const utc = (value: string) => new Date(value.replace(' ', 'T') + 'Z')
 
-/** То, что не сдвинется без сотрудника. */
-function alerts(order: Order, titles: Titles) {
-  const list: string[] = []
-  const asked = order.meetings.find(m => m.status === 'reschedule')
-  if (order.attention === 'reschedule' && asked) list.push(`${meetingTitle(asked)} · ${when(asked.starts_at)} · ${titles.meetingStatuses.reschedule}`)
-  if (order.attention === 'outcome') list.push('Записать итог примерки')
-  return [...list, ...problems(order)]
+/** Срок: близкий и прошедший выделяем, пока работа не закончена. */
+export function dueOf(order: Order): { due: string; tone: Tone } {
+  const at = local(order.due), days = Math.round((at.getTime() - new Date().setHours(0, 0, 0, 0)) / 864e5)
+  if (order.frozen || order.stage === 'ready') return { due: 'Срок ' + date(at), tone: '' }
+  if (days < 0) return { due: 'Срок прошёл ' + date(at), tone: 'late' }
+  return { due: days === 0 ? 'Срок сегодня' : days === 1 ? 'Срок завтра' : 'Срок ' + date(at), tone: days < 4 ? 'soon' : '' }
 }
-/** Деньги, письма и CRM: что не прошло или ждёт решения администратора. */
-export function problems(order: Order) {
-  const list: string[] = []
-  if (order.billing?.refunds.some(r => r.state === 'failed')) list.push('Возврат не прошёл')
-  if (order.billing?.receipts.some(r => r.state === 'failed')) list.push('Чек не прошёл')
-  if (order.cancelled && order.billing?.refundable && !order.billing.refunds.length) list.push('Решить о возврате денег')
-  if (order.crm?.state === 'choice') list.push('RetailCRM: выбрать клиента')
-  if (order.crm?.state === 'failed') list.push('Не передан в RetailCRM')
-  if (order.notices?.some(n => n.state === 'failed')) list.push('Письмо не отправлено')
-  return list
-}
-function info(order: Order, titles: Titles) {
-  if (order.cancelled || order.attention) return ''
-  if (order.handover.state) return ''
-  if (order.handover.awaiting_payment) return 'Ждём оплату'
-  const open = order.meetings.find(m => ['proposed', 'confirmed'].includes(m.status))
-  if (open) return `${meetingTitle(open)} · ${when(open.starts_at)} · ${titles.meetingStatuses[open.status]}`
-  return order.handover.inbound === 'waiting' ? titles.inboundStates.waiting : ''
-}
-export const orderTag = (order: Order, titles: Titles) => order.cancelled ? 'Отменён'
-  : order.handover.state ? titles.handoverStates[order.handover.state] : titles.stages[order.stage] ?? order.stage
+const closedAt = (order: Order) => order.handover.history.filter(h => h.field === 'handover_state').at(-1)?.created_at
+  ?? order.billing?.cancel?.created_at ?? null
 
-export function rows(orders: Order[], requests: OrderRequest[], titles: Titles): Row[] {
-  const fromRequests = requests.map((r): Row => ({
-    key: 'request' + r.id, url: '/atelier/requests/' + r.id, tab: 'requests', who: r.customer, item: `${r.garment} · заявка № ${r.id}`,
-    tag: r.status === 'new' ? 'Новая' : 'Закрыта', light: r.status !== 'new',
-    due: r.desired_date ? 'нужно к ' + date(r.desired_date) : 'без даты',
-    alerts: r.notices.some(n => n.state === 'failed') ? ['Письмо не отправлено'] : [],
-    info: r.status === 'new' ? 'Позвонить и согласовать заказ' : '',
-    search: [r.id, r.customer, r.garment, r.phone, titles.services[r.service]].join(' '),
-  }))
-  const fromOrders = orders.map((o): Row => {
-    const row = { alerts: alerts(o, titles), info: info(o, titles), tag: orderTag(o, titles) }
+export function cards(orders: Order[], requests: OrderRequest[], titles: Titles): Card[] {
+  const fromRequests = requests.map((r): Card => {
+    const fresh = r.status === 'new', failed = r.notices.some(n => n.state === 'failed')
     return {
-      ...row, key: 'order' + o.id, url: '/atelier/orders/' + o.id, tab: tabOf(o), who: o.customer, item: `${o.garment} · № ${o.id}`,
-      light: o.frozen, due: 'выдача ' + date(o.due),
-      search: [o.id, o.customer, o.garment, o.phone, row.tag, titles.services[o.service], row.info, ...row.alerts].join(' '),
+      key: 'request' + r.id, url: '/atelier/requests/' + r.id, place: REQUESTS, title: r.garment, who: r.customer, no: '№ ' + r.id,
+      due: r.desired_date ? 'Нужно к ' + date(local(r.desired_date)) : 'Срок не указан', tone: '', old: !fresh, request: r,
+      status: failed ? { text: 'Письмо не отправлено', icon: 'alert', alert: true }
+        : fresh ? { text: 'Позвонить и согласовать', icon: 'phone', alert: false } : null,
+      search: [r.id, r.customer, r.garment, r.phone, titles.services[r.service]].join(' '),
     }
   })
-  // Порядок сервера сохраняется, сверху — то, что ждёт сотрудника. Закрытые заявки стоят после новых.
-  return [...fromRequests, ...fromOrders].sort((a, b) => Number(!a.alerts.length) - Number(!b.alerts.length)
-    || Number(a.tab === 'requests' && a.light) - Number(b.tab === 'requests' && b.light))
+  const fromOrders = orders.map((o): Card => {
+    const now = step(o, titles), wrong = problems(o)[0], place = placeOf(o), closed = closedAt(o)
+    const status = !now.alert && wrong ? { text: wrong.text, icon: 'alert' as const, alert: true }
+      : now.short ? { text: now.short, icon: now.icon, alert: now.alert } : null
+    return {
+      key: 'order' + o.id, url: '/atelier/orders/' + o.id, place, title: o.garment, who: o.customer, no: '№ ' + o.id,
+      ...(place === DONE ? { due: closed ? 'Закрыт ' + date(utc(closed)) : '', tone: '' as const } : dueOf(o)), status, old: false, order: o,
+      search: [o.id, o.customer, o.garment, o.phone, orderTag(o, titles), titles.services[o.service], status?.text].join(' '),
+    }
+  })
+  // Порядок сервера сохраняется, сверху — то, что ждёт сотрудника. Закрытые: последние первыми.
+  const at = new Map(orders.map(o => ['order' + o.id, closedAt(o) ?? '']))
+  return [...fromRequests, ...fromOrders].sort((a, b) => Number(!a.status?.alert) - Number(!b.status?.alert) || Number(a.old) - Number(b.old)
+    || (a.place === DONE && b.place === DONE ? at.get(b.key)!.localeCompare(at.get(a.key)!) : 0))
 }
 
-/** Раздел и поиск переживают переход из карточки в очередь и обратно. */
-const tab = ref<Tab | null>(null)
+/** Фильтр и поиск переживают переход из карточки к заказам и обратно. */
+const place = ref<Place | null>(null)
 const query = ref('')
-export function useQueue(all: () => Row[], admin: () => boolean) {
+export function useDesk(all: () => Card[], titles: () => Titles, admin: () => boolean) {
   const found = computed(() => {
     const text = query.value.trim().toLowerCase()
     const digits = text.replace(/\D/g, '')
-    return all().filter(row => row.search.toLowerCase().includes(text)
-      || (digits.length > 2 && !/[a-zа-яё]/.test(text) && row.search.replace(/\D/g, '').includes(digits)))
+    return all().filter(card => card.search.toLowerCase().includes(text)
+      || (digits.length > 2 && !/[a-zа-яё]/.test(text) && card.search.replace(/\D/g, '').includes(digits)))
   })
-  const tabs = computed(() => (Object.keys(TABS) as Tab[]).filter(key => admin() || key !== 'requests').map(key => {
-    const own = found.value.filter(row => row.tab === key)
-    return { key, title: TABS[key], count: own.filter(row => key !== 'requests' || !row.light).length, alert: own.some(row => row.alerts.length) }
-  }))
-  const current = computed(() => tabs.value.find(t => t.key === tab.value)?.key
-    ?? (all().some(row => row.tab === 'requests' && !row.light) ? 'requests' : 'work'))
-  return { tab, query, tabs, current, shown: computed(() => found.value.filter(row => row.tab === current.value)) }
+  const columns = computed(() => [...(admin() ? [[REQUESTS, 'Заявки']] : []), ...Object.entries(titles().stages), [DONE, 'Закрытые']]
+    .map(([key, title]) => {
+      const own = found.value.filter(card => card.place === key)
+      return { key, title, cards: own, count: own.filter(card => !card.old).length }
+    }))
+  const current = computed(() => columns.value.find(c => c.key === place.value) ?? null)
+  /** Всё, что в работе. Закрытое сюда не входит: его показывают своя стадия и поиск. */
+  const active = computed(() => columns.value.reduce((sum, c) => sum + (c.key === DONE ? 0 : c.count), 0))
+  return { place, query, found, columns, current, active }
 }
+export type Column = ReturnType<typeof useDesk>['columns']['value'][number]

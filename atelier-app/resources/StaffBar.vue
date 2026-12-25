@@ -13,7 +13,7 @@ const page = usePage<{ me: { name: string; admin: boolean } | null }>()
     <a class="logo" href="/atelier/orders" aria-label="VOVSUDA — рабочее место ателье"><img :src="logo" alt="" width="1052" height="124"></a>
     <span class="sect">Ателье</span>
     <nav v-if="section && page.props.me?.admin" aria-label="Разделы">
-      <Link href="/atelier/orders" :aria-current="section === 'orders' ? 'page' : undefined">Очередь</Link>
+      <Link href="/atelier/orders" :aria-current="section === 'orders' ? 'page' : undefined">Заказы</Link>
       <Link href="/atelier/staff" :aria-current="section === 'staff' ? 'page' : undefined">Сотрудники</Link>
     </nav>
     <a class="to-site" :href="SITE + '/'">vovsuda.com<Icon name="out" small /></a>

@@ -66,7 +66,7 @@ final class Refunds
         $payments = self::payments($order->id);
         $total = array_sum(array_column($payments, 'left'));
         if ($total !== $expected) {
-            Orders::reject('withheld', 'Сумма изменилась, обновите очередь');
+            Orders::reject('withheld', 'Сумма изменилась, обновите страницу');
         }
         $left = $total - $withheld;
         if ($left <= 0) {

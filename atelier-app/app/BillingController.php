@@ -33,14 +33,14 @@ class BillingController
                 return; // Повтор того же счёта.
             }
             if ($open) {
-                Orders::reject('invoice', 'Счёт уже выставлен, обновите очередь');
+                Orders::reject('invoice', 'Счёт уже выставлен, обновите страницу');
             }
             if (!$next['kind']) {
-                Orders::reject('invoice', $next['reason'] ?? 'Выставлять нечего, обновите очередь');
+                Orders::reject('invoice', $next['reason'] ?? 'Выставлять нечего, обновите страницу');
             }
             // Администратор видел эту сумму. Если с тех пор что-то изменилось, счёт не выставляем.
             if ($next['kind'] !== $data['kind'] || $next['amount'] - $next['delivery'] !== (int) $data['work']) {
-                Orders::reject('invoice', 'Сумма изменилась, обновите очередь');
+                Orders::reject('invoice', 'Сумма изменилась, обновите страницу');
             }
             if ($order->email === null) {
                 Orders::reject('invoice', 'Сначала укажите почту: счёт появится в кабинете клиента');
@@ -78,7 +78,7 @@ class BillingController
                 return;
             }
             if ($row->state === 'paid') {
-                Orders::reject('invoice', 'Счёт уже оплачен, обновите очередь');
+                Orders::reject('invoice', 'Счёт уже оплачен, обновите страницу');
             }
             Billing::ensureIdle($id, 'invoice');
             Billing::revoke($id);

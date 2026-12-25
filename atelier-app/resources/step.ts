@@ -1,31 +1,94 @@
-import type { Meeting, Order } from './format'
+import { INVOICE, lower, meetingTitle, money, when, whenLong, type Meeting, type Order, type Titles } from './format'
+import type { IconName } from './Icon.vue'
 
-export type StepKind = 'cancelled' | 'handed' | 'outcome' | 'meeting' | 'bill' | 'paying' | 'inbound' | 'stage'
-export type Step = { kind: StepKind; meeting: Meeting | null; actions: string[]; main: 'mark' | 'ready' | 'meet' | null }
+/** Блоки карточки. */
+export const BLOCKS = {
+  stage: 'Стадия', task: 'Задание', meet: 'Примерки', client: 'Клиент', pay: 'Оплата', hand: 'Получение',
+  letters: 'Письма клиенту', crm: 'RetailCRM',
+}
+export type Block = keyof typeof BLOCKS
+/** Действие, которое нужно сделать сейчас. Его кнопка одна на карточке закрашена. */
+export type Main = 'confirm' | 'held' | 'move' | 'outcome' | 'meet' | 'bill' | 'email' | 'refund' | 'receive' | 'issue' | 'send' | 'deliver'
+export type Step = {
+  title: string; meta: string; block: Block | null; main: Main | null
+  /** Коротко, для карточки на доске. */
+  short: string; icon: IconName; alert: boolean
+}
+
+export const heldMeeting = (order: Order) => order.meetings.find(m => m.status === 'held' && !m.outcome) ?? null
+export const openMeeting = (order: Order) => order.meetings.find(m => ['proposed', 'confirmed', 'reschedule'].includes(m.status)) ?? null
+const today = () => new Date().toLocaleDateString('sv')
+/** День примерки наступил: можно отмечать, состоялась ли она. */
+export const arrived = (meeting: Meeting) => meeting.starts_at.slice(0, 10) <= today()
 
 /**
- * Что показать на ярлыке карточки: закрытый заказ, затем незакрытая примерка, затем счёт и работа по стадии.
- * Пока открыта примерка, смена стадии и отметки стоят ниже, в своих блоках.
+ * Что сейчас нужно по заказу: закрытый заказ, затем незакрытая примерка, затем счёт, вещь и выдача, затем работа по стадии.
+ * Права и допустимые действия задаёт сервер, здесь только порядок.
  */
-export function step(order: Order): Step {
-  const held = order.meetings.find(m => m.status === 'held' && !m.outcome) ?? null
-  const open = order.meetings.find(m => ['proposed', 'confirmed', 'reschedule'].includes(m.status)) ?? null
-  const make = (kind: StepKind, meeting: Meeting | null = null): Step => {
-    // Главное действие встречи: подтвердить, отметить состоявшейся или перенести.
-    const actions = ['confirm', 'held', 'noshow', 'move', 'request'].filter(a => meeting?.actions.includes(a))
-    const main = order.handover.marks.length ? 'mark' : kind === 'bill' || order.frozen ? null
-      : order.stage === 'finishing' ? 'ready' : ['sewing', 'fixes'].includes(order.stage) ? 'meet' : null
-    return { kind, meeting, actions, main }
+export function step(order: Order, titles: Titles): Step {
+  const make = (title: string, meta: string, block: Block | null = null, main: Main | null = null, short = '',
+    icon: IconName = 'arrow', alert = false): Step => ({ title, meta, block, main, short, icon, alert })
+  const { billing, handover } = order
+  const give = handover.marks.find(name => name === 'issue' || name === 'send') as Main | undefined
+
+  if (order.cancelled) {
+    if (billing?.refundable && !billing.refunds.length) {
+      return make('Решите, сколько денег вернуть', 'Заказ отменён, а оплата осталась у ателье', 'pay', 'refund', 'Решить о возврате денег', 'alert', true)
+    }
+    return make('Заказ отменён', give ? 'Вещь и ткань можно отдать без оплаты' : '', give ? 'hand' : null)
   }
-  if (order.cancelled) return make('cancelled')
-  if (order.handover.state) return make('handed')
-  if (held) return make('outcome', held)
-  if (open) return make('meeting', open)
+  if (handover.state === 'sent') return make('Изделие в доставке', 'Отметьте, когда клиент его получит', 'hand', 'deliver', 'Отметить доставку', 'out')
+  if (handover.state) return make('Заказ закончен', '')
+
+  const held = heldMeeting(order)
+  if (held) return make('Запишите итог: ' + lower(meetingTitle(held)), 'Правки и что делать дальше', 'meet', 'outcome', 'Записать итог примерки', 'alert', true)
+  const open = openMeeting(order)
+  if (open?.status === 'reschedule') return make('Клиент просит перенести примерку', 'Предложите новое время', 'meet', 'move', 'Просит перенос примерки', 'alert', true)
+  if (open?.status === 'proposed') {
+    return make('Ждём, подтвердит ли клиент время примерки', whenLong(open.starts_at), 'meet', 'confirm', `Примерка ${when(open.starts_at)}, ждём ответа`, 'cal')
+  }
+  if (open && arrived(open)) {
+    return make('Отметьте, состоялась ли примерка', whenLong(open.starts_at), 'meet', 'held', `Примерка ${when(open.starts_at)}`, 'cal')
+  }
+  if (open) return make('Примерка назначена, время подтверждено', whenLong(open.starts_at), 'meet', null, `Примерка ${when(open.starts_at)}`, 'cal')
+
   // Счета видит только администратор: у мастера этих данных нет.
-  const { billing } = order
-  if (billing?.offer?.kind && order.email && (billing.offer.kind === 'stage1' || order.handover.awaiting_payment)) return make('bill')
-  if (billing?.invoice) return make('paying')
-  if (order.handover.inbound === 'waiting') return make('inbound')
-  return make('stage')
+  const due = billing?.offer?.kind && (billing.offer.kind === 'stage1' || handover.awaiting_payment) ? billing.offer.kind : null
+  if (due && !order.email) return make('Укажите почту клиента', 'Без неё не выставить счёт', 'client', 'email', 'Нет почты для счёта', 'chat')
+  if (due) {
+    return make('Выставьте счёт: ' + INVOICE[due], due === 'stage1' ? 'Он оплачивается до начала работы' : 'Изделие отдаём после полной оплаты',
+      'pay', 'bill', 'Выставить счёт', 'ruble')
+  }
+  if (billing?.invoice) {
+    return make('Ждём оплату: ' + INVOICE[billing.invoice.kind] + ', ' + money(billing.invoice.amount),
+      billing.invoice.paying ? 'Клиент начал оплату' : 'Клиент видит счёт в кабинете', 'pay', null, 'Ждём оплату', 'ruble')
+  }
+  if (handover.awaiting_payment) return make('Ждём оплату', 'Счёт выставляет администратор', null, null, 'Ждём оплату', 'ruble')
+  if (handover.inbound === 'waiting') return make('Ждём вещь от клиента', 'Отметьте, когда она будет в ателье', 'hand', 'receive', 'Ждём вещь от клиента', 'bag')
+  if (give) {
+    return give === 'issue' ? make('Изделие можно отдавать', 'Всё готово и оплачено', 'hand', give, 'Можно отдавать', 'check')
+      : make('Изделие можно отправлять', 'Всё готово и оплачено', 'hand', give, 'Можно отправлять', 'check')
+  }
+
+  const ready = titles.stages.ready
+  if (order.stage === 'finishing') return make('Закончите отделку', `Потом выберите стадию «${ready}»`, 'stage')
+  if (order.service === 'repair' && order.moves.includes('ready')) {
+    return make('Закончите работу над вещью', `Потом выберите стадию «${ready}». Примерку назначьте, если она нужна`, 'stage')
+  }
+  if (order.can_meet && ['sewing', 'fixes'].includes(order.stage)) {
+    return make(order.stage === 'fixes' ? 'Назначьте следующую примерку' : 'Назначьте примерку', 'Предложите клиенту время', 'meet', 'meet', 'Назначить примерку', 'cal')
+  }
+  return make(titles.stages[order.stage] ?? order.stage, '')
 }
-export const onMeeting = (order: Order) => ['outcome', 'meeting'].includes(step(order).kind)
+
+export type Problem = { text: string; block: Block }
+/** Деньги, письма и CRM: что не прошло и ждёт администратора. */
+export function problems(order: Order): Problem[] {
+  const list: Problem[] = []
+  if (order.billing?.refunds.some(r => r.state === 'failed')) list.push({ text: 'Возврат не прошёл', block: 'pay' })
+  if (order.billing?.receipts.some(r => r.state === 'failed')) list.push({ text: 'Чек не прошёл', block: 'pay' })
+  if (order.crm?.state === 'choice') list.push({ text: 'RetailCRM: выбрать клиента', block: 'crm' })
+  if (order.crm?.state === 'failed') list.push({ text: 'Не передан в RetailCRM', block: 'crm' })
+  if (order.notices?.some(n => n.state === 'failed')) list.push({ text: 'Письмо не отправлено', block: 'letters' })
+  return list
+}

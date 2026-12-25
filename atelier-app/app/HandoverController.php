@@ -30,7 +30,7 @@ class HandoverController
                 return; // Повтор той же отметки не создаёт запись.
             }
             if ($order->{$field} !== $from || ($method !== null && $order->handover_method !== $method)) {
-                Orders::reject('mark', 'Получение уже изменено, обновите очередь');
+                Orders::reject('mark', 'Получение уже изменено, обновите страницу');
             }
             if ($needsReady && !Orders::ready($order, Orders::meetings($id))) {
                 Orders::reject('mark', 'Нужна стадия «Готово к выдаче», без открытой примерки и незаписанного итога');
@@ -70,7 +70,7 @@ class HandoverController
             }
             $top = Handover::undoable($history, $data['field']);
             if (!$top || $top->id !== $change || $order->{$data['field']} !== $top->to_value) {
-                Orders::reject('change', 'Получение уже изменено, обновите очередь');
+                Orders::reject('change', 'Получение уже изменено, обновите страницу');
             }
             DB::table('orders')->where('id', $id)->update([$data['field'] => $top->from_value]);
             $revert = self::record($id, $data['field'], $top->to_value, $top->from_value, $request->user()->id, $top->id);
