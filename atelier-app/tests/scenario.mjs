@@ -160,7 +160,7 @@ try {
   const notify = async (at, extra = {}) => (await promisify(execFile)('php', ['artisan', 'atelier:notify', '--limit=5000',
     ...(at ? ['--at=' + at.toISOString()] : [])], { env: { ...env, ...extra } })).stdout
   const later = (minutes = 11) => new Date(Date.now() + minutes * 60000)
-  // ATELIER_PART запускает одну часть: main, cabinet, crm, notices или receipts. Без неё идут все подряд.
+  // ATELIER_PART запускает одну часть: main, cabinet, apply, crm, notices или receipts. Без неё идут все подряд.
   const part = name => !process.env.ATELIER_PART || process.env.ATELIER_PART === name
   if (!part('main')) {
     await crmless('Вход')
@@ -709,7 +709,90 @@ try {
   await tel.fill(full)
   await guest.getByText('Нужен российский номер').waitFor({ state: 'hidden' })
   await guest.getByLabel('Почта').fill(veraMail.toUpperCase())
-  await guest.getByLabel('Когда нужно изделие').fill('2031-06-01')
+  // Дата по-русски, хотя браузер английский. Поле не шире соседнего.
+  assert.equal(await guest.evaluate(() => navigator.language), 'en-US')
+  const date = guest.getByLabel('Когда нужно изделие')
+  const [dateBox, linkBox] = await Promise.all([date, guest.getByLabel('Ссылка на пример')].map(field => field.boundingBox()))
+  assert.deepEqual([dateBox.x, dateBox.width, dateBox.height], [linkBox.x, linkBox.width, linkBox.height])
+  assert.equal(await date.getAttribute('placeholder'), 'ДД.ММ.ГГГГ')
+  const dateIs = async (value, caret) => assert.deepEqual(await date.evaluate(el => [el.value, el.selectionStart]), [value, caret ?? value.length])
+  const dateCaret = at => date.evaluate((el, n) => { el.focus(); el.setSelectionRange(n, n) }, at)
+  for (const [typed, shown] of [['01062031', '01.06.2031'], ['01.06.2031', '01.06.2031'], ['1 6 2031', '1.6.2031'], ['1/06/31', '1.06.31']]) {
+    await date.fill('')
+    await date.pressSequentially(typed)
+    await dateIs(shown)
+    await date.blur()
+    await dateIs('01.06.2031')
+  }
+  for (const text of ['2031-06-01', ' 01.06.2031 ']) {
+    await date.fill(text)
+    await dateIs('01.06.2031')
+  }
+  // Лишняя цифра дату не меняет, точка не мешает стирать, правка в середине не сдвигает остальное.
+  await dateCaret(2)
+  await date.press('5')
+  await dateIs('01.06.2031', 2)
+  await dateCaret(3)
+  await date.press('Backspace')
+  await dateIs('01.06.2031', 2)
+  await date.press('Backspace')
+  await date.press('5')
+  await dateIs('05.06.2031', 2)
+  await date.fill('')
+  await date.blur()
+  assert.equal(await date.getAttribute('aria-invalid'), 'false')
+  // Календарь: выбор с клавиатуры и мышью, прошедшие дни закрыты.
+  const calendarButton = guest.getByRole('button', { name: 'Выбрать дату в календаре' })
+  const calendarPanel = guest.getByRole('dialog', { name: 'Выбор даты' })
+  const focused = () => guest.evaluate(() => document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent)
+  await calendarButton.click()
+  const { today: atelierToday } = (await (await guest.request.get(base + '/zayavka', { headers: { 'X-Inertia': 'true' } })).json()).props
+  const [year, monthNo, dayNo] = atelierToday.split('-').map(Number)
+  assert.equal(await calendarPanel.locator('[data-day]:not(:disabled)').first().getAttribute('data-day'), atelierToday)
+  assert.equal(await calendarPanel.locator('[data-day]:disabled').count(), dayNo - 1)
+  assert.equal(await calendarPanel.getByRole('button', { name: 'Предыдущий месяц' }).getAttribute('aria-disabled'), 'true')
+  await calendarPanel.getByText(new Date(Date.UTC(year, monthNo - 1, 1)).toLocaleString('ru', { month: 'long', timeZone: 'UTC' }) + ' ' + year).waitFor()
+  await guest.keyboard.press('Escape')
+  await calendarPanel.waitFor({ state: 'detached' })
+  assert.equal(await focused(), 'Выбрать дату в календаре')
+  await date.fill('31.05.2031')
+  await calendarButton.click()
+  await calendarPanel.getByText('май 2031').waitFor()
+  assert(!/[a-z]/i.test(await calendarPanel.innerText()))
+  assert(await calendarPanel.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth))
+  for (const [press, day] of [['ArrowRight', '1 июня 2031'], ['PageDown', '1 июля 2031'], ['PageUp', '1 июня 2031'], ['ArrowDown', '8 июня 2031'], ['Home', '2 июня 2031'], ['ArrowLeft', '1 июня 2031']]) {
+    await guest.keyboard.press(press)
+    await guest.waitForFunction(text => document.activeElement.getAttribute('aria-label')?.includes(text), ' ' + day)
+  }
+  await guest.keyboard.press('Tab')
+  assert.equal(await focused(), 'Убрать дату')
+  await guest.keyboard.press('Shift+Tab')
+  await guest.keyboard.press('Enter')
+  await calendarPanel.waitFor({ state: 'detached' })
+  await dateIs('01.06.2031')
+  await calendarButton.click()
+  await calendarPanel.getByRole('button', { name: 'Следующий месяц' }).click()
+  await calendarPanel.getByText('15', { exact: true }).click()
+  assert.equal(await date.inputValue(), '15.07.2031')
+  await calendarButton.click()
+  await calendarPanel.getByRole('button', { name: 'Убрать дату' }).click()
+  assert.equal(await date.inputValue(), '')
+  // Несуществующая, недописанная и прошедшая даты не уходят на сервер.
+  let datePosts = 0
+  const countDates = request => { if (request.method() === 'POST') datePosts++ }
+  guest.on('request', countDates)
+  for (const [text, error] of [['31.02.2031', 'Проверьте дату'], ['01.06', 'Проверьте дату'], ['01.06.20', 'Выберите дату не раньше сегодняшней']]) {
+    await date.fill(text)
+    await date.blur()
+    await guest.getByText(error).waitFor()
+    await guest.getByRole('button', { name: 'Отправить заявку' }).click()
+    assert.equal(await guest.evaluate(() => document.activeElement.id), 'date')
+    await date.fill('')
+    await guest.getByText(error).waitFor({ state: 'hidden' })
+  }
+  guest.off('request', countDates)
+  assert.equal(datePosts, 0)
+  await date.fill('01.06.2031')
   await guest.getByLabel('Пожелания').fill('Длина миди')
   await guest.getByLabel('Ссылка на пример').fill('https://example.test/look')
   const picker = guest.getByLabel('Фото или эскизы')
@@ -761,6 +844,9 @@ try {
   assert.equal((await apply({ garment: direct + ' шесть' }, six, false))[0], 422)
   assert.equal((await apply({ garment: direct + ' без согласия', consent_pd: '0' }, [], false))[0], 422)
   assert.equal((await apply({ garment: direct + ' без почты', email: '' }, [], false))[0], 422)
+  for (const desired_date of ['2020-06-01', '2031-02-31', '01.06.2031']) assert.equal((await apply({ garment: direct + ' дата', desired_date }, [], false))[0], 422)
+  // Почта кабинета без входа не принимается.
+  assert.equal((await apply({ garment: direct + ' без входа', account: directMail }))[0], 422)
   for (const phone of ['+375 29 000-00-07', '+7 000 000-00-0', '80000000007']) assert.equal((await apply({ garment: direct + ' телефон', phone }, [], false))[0], 422)
   assert.equal((await apply({ garment: direct + ' ловушка', website: 'https://spam.test' }, [], false))[0], 302)
   assert.equal((await apply({ garment: direct + ' быстро' }, [], false))[0], 302)
@@ -1282,6 +1368,140 @@ try {
   assert.equal(mails('master@atelier.test').length, 0)
   // Чеки выключены: в запросах к ЮKassa их нет.
   assert(kassa.bodies.length && kassa.bodies.every(body => !('receipt' in body)))
+  }
+
+  if (part('apply')) {
+  // Лимит заявок с одного адреса — 30 в час, при полном прогоне часть его уже потрачена.
+  execFileSync('php', ['artisan', 'cache:clear', '--quiet'], { env })
+  // #63: вошедшего клиента форма не спрашивает о почте и Telegram.
+  const [regular, secondMail, anotherMail] = ['svoya', 'vtoraya', 'drugaya-pochta'].map(name => name + '-' + tag + '@example.test')
+  for (const [email, no_telegram] of [[regular, true], [secondMail, false]]) assert.equal(await post(admin, '/orders', {
+    customer: 'Клиент Вошедший', phone: '+70000000012', email, garment: 'Прошлый заказ ' + tag, service: 'repair', due: '2031-07-01', price: '1000', deposit: '0', no_telegram }), 302)
+  const [inside, second] = [await fresh(), await fresh()]
+  await Promise.all([signIn(inside, regular), signIn(second, secondMail)])
+  const requestOf = async garment => (await (await admin.request.get(base + '/orders', { headers: { 'X-Inertia': 'true' } })).json()).props.requests.find(r => r.garment === garment)
+  const emailField = inside.getByRole('textbox', { name: 'Почта' })
+  const submit = inside.getByRole('button', { name: 'Отправить заявку' })
+  const accepted = inside.getByRole('heading', { name: /Заявка № \d+ принята/ })
+  const again = async garment => {
+    await inside.goto(base + '/zayavka')
+    await inside.getByRole('radio', { name: /Ремонт и подгонка/ }).check()
+    await inside.getByLabel('Вещь').fill(garment)
+    await inside.getByLabel('Имя и фамилия').fill('Клиент Вошедший')
+    await inside.getByLabel('Телефон').fill('+7 000 000-00-12')
+    await inside.getByLabel('Фото или эскизы').setInputFiles([{ name: 'снимок.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n') }])
+    await inside.getByText('Даю согласие на обработку').click()
+    await inside.waitForTimeout(3100)
+  }
+  const kept = async garment => assert.deepEqual([await inside.getByLabel('Вещь').inputValue(), await inside.getByLabel('Телефон').inputValue(),
+    await inside.locator('.thumbs li').count(), await inside.getByLabel(/Даю согласие/).isChecked()], [garment, '+7 000 000-00-12', 1, true])
+
+  await inside.getByRole('link', { name: 'Новая заявка' }).click()
+  await inside.getByText('Заявка оформится на почту').waitFor()
+  await inside.getByText(regular, { exact: true }).waitFor()
+  assert.deepEqual([await emailField.count(), await inside.getByText('У меня нет Telegram').count()], [0, 0])
+  // Имя и телефон из прошлых заявок не подставляются, согласие не отмечено.
+  assert.deepEqual([await inside.getByLabel('Имя и фамилия').inputValue(), await inside.getByLabel('Телефон').inputValue(), await inside.getByLabel(/Даю согласие/).isChecked()], ['', '', false])
+  assert(!/Клиент Вошедший|000-00-12|\+7000/.test(await (await inside.request.get(base + '/zayavka')).text()))
+  assert(await inside.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  const things = ['своя', 'другая почта', 'истекла', 'сменилась', 'вышли', 'гость'].map(name => 'Вещь ' + name + ' ' + tag)
+  await again(things[0])
+  await submit.click()
+  await accepted.waitFor()
+  await inside.getByText('Заявка оформлена на почту ' + regular).waitFor()
+  assert.equal(await inside.getByText('Вход — по').count(), 0)
+  const own63 = await requestOf(things[0])
+  assert.deepEqual([own63.email, own63.no_telegram, own63.files.length], [regular, true, 1])
+
+  // Другая почта: прежние вопросы, а страница подсказывает, где искать заявку.
+  await again(things[1])
+  await inside.getByRole('button', { name: 'Указать другую почту' }).click()
+  await inside.getByRole('button', { name: 'Оформить на ' + regular }).click()
+  assert.equal(await emailField.count(), 0)
+  await inside.getByRole('button', { name: 'Указать другую почту' }).click()
+  await inside.getByText('У меня нет Telegram').waitFor()
+  await emailField.fill(anotherMail)
+  await submit.click()
+  await accepted.waitFor()
+  await inside.getByText('Сейчас вы вошли с почтой ' + regular).waitFor()
+  assert.deepEqual([(await requestOf(things[1])).email, (await requestOf(things[1])).no_telegram], [anotherMail, false])
+
+  // Почту и ответ про Telegram сервер берёт из сессии, что бы ни пришло из формы. Чужую почту кабинета не принимает.
+  const directly = async (garment, fields) => {
+    const { uuid, started } = (await (await inside.request.get(base + '/zayavka', { headers: { 'X-Inertia': 'true' } })).json()).props
+    await inside.waitForTimeout(3100)
+    return post(inside, '/zayavka', { uuid, started, service: 'repair', customer: 'Клиент', phone: '+7 000 000-00-12', garment, consent_pd: true, ...fields })
+  }
+  assert.equal(await directly('Подмена ' + tag, { account: regular, email: 'chuzhaya@example.test', no_telegram: false }), 302)
+  assert.deepEqual([(await requestOf('Подмена ' + tag)).email, (await requestOf('Подмена ' + tag)).no_telegram], [regular, true])
+  assert.equal(await directly('Чужая ' + tag, { account: 'chuzhaya@example.test' }), 422)
+  assert.equal(await requestOf('Чужая ' + tag), undefined)
+
+  // Сессия истекла, пока заполняли: ничего не пропало, почта подставлена, заявка уходит со второго нажатия.
+  const insideCookies = await inside.context().cookies()
+  await again(things[2])
+  await inside.context().clearCookies()
+  await submit.click()
+  await inside.getByText('Вход в кабинет закончился, и заявка пока не отправлена', { exact: false }).waitFor()
+  await inside.getByText('Проверьте почту и отметку про Telegram', { exact: false }).waitFor()
+  await inside.waitForFunction(() => document.activeElement.classList.contains('notice'))
+  await kept(things[2])
+  assert.equal(await emailField.inputValue(), regular)
+  assert.equal(await requestOf(things[2]), undefined)
+  assert(await inside.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await submit.click()
+  await accepted.waitFor()
+  await inside.getByText('Вход — по этой почте').waitFor()
+  assert.equal((await requestOf(things[2])).email, regular)
+
+  // В кабинет вошли с другой почтой: молча почту не меняем.
+  await inside.context().clearCookies()
+  await inside.context().addCookies(insideCookies)
+  await again(things[3])
+  await inside.context().clearCookies()
+  await inside.context().addCookies(await second.context().cookies())
+  await submit.click()
+  await inside.getByText('Теперь вы в кабинете с другой почтой', { exact: false }).waitFor()
+  await kept(things[3])
+  await inside.getByText(secondMail, { exact: true }).waitFor()
+  assert.equal(await requestOf(things[3]), undefined)
+  await submit.click()
+  await accepted.waitFor()
+  assert.deepEqual([(await requestOf(things[3])).email, (await requestOf(things[3])).no_telegram], [secondMail, false])
+
+  // Вышли в соседней вкладке.
+  await again(things[4])
+  assert.equal(await post(inside, '/kabinet/vyhod', {}), 302)
+  await submit.click()
+  await inside.getByText('Вход в кабинет закончился', { exact: false }).waitFor()
+  await kept(things[4])
+  assert.equal(await emailField.inputValue(), secondMail)
+
+  // Гость: истёкшая сессия продлевается сама. Страница старше суток просит нажать ещё раз, а введённое остаётся.
+  await again(things[5])
+  await emailField.fill(anotherMail)
+  await inside.context().clearCookies()
+  await submit.click()
+  await accepted.waitFor({ timeout: 10000 })
+  assert.equal((await requestOf(things[5])).email, anotherMail)
+  const old = execFileSync('php', ['-r', `require 'vendor/autoload.php'; $app = require 'bootstrap/app.php';
+    $app->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); echo Crypt::encryptString((string) (time() - 90000));`], { env }).toString()
+  await inside.route(base + '/zayavka', async route => {
+    if (route.request().isNavigationRequest() === false) return route.fallback()
+    const response = await route.fetch(), html = await response.text()
+    assert(html.includes('&quot;started&quot;:&quot;'))
+    return route.fulfill({ response, body: html.replace(/(&quot;started&quot;:&quot;)[^&]+/, '$1' + old) })
+  })
+  await again(things[5] + ' сутки')
+  await emailField.fill(anotherMail)
+  await submit.click()
+  await inside.getByText('Страница была открыта больше суток').waitFor()
+  await kept(things[5] + ' сутки')
+  await submit.click()
+  await accepted.waitFor({ timeout: 10000 })
+  assert.equal((await requestOf(things[5] + ' сутки')).email, anotherMail)
+  await inside.context().close()
+  await second.context().close()
   }
 
   if (part('crm')) {
@@ -1900,7 +2120,7 @@ try {
   await replay.close()
   assert((await queue(master)).length > 0)
   assert.deepEqual(readFileSync('database/demo.sqlite'), demo)
-  console.log(process.env.ATELIER_PART ? 'OK: часть ' + process.env.ATELIER_PART : 'OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
+  console.log(process.env.ATELIER_PART ? 'OK: часть ' + process.env.ATELIER_PART : 'OK: health check, admin create, service, stage transitions, repair skips, undo, master stage moves, history, stages of payment, invoices, delivery, terms, YooKassa payment, left and expired payment, lost reply, repeated and forged notifications, missed notification, no handover before payment, cancel and restore, refunds with withholding, lost and rejected refunds, refunds and totals in RetailCRM, validation, fittings with reschedule, outcome, no-show, pickup, delivery, inbound repair, freeze, master mobile queue, HTML/JSON, 403, CSRF, staff invite, role, block, password link, sessions, logout replay, request form with files, UTM, consents, duplicates, spam, file rights, order from request, client cabinet by email code, own orders only, confirm and reschedule, attempts, resend, email change, Russian date field, request form for a signed-in client, expired session, RetailCRM order, statuses in order, separate payments, no duplicates after lost replies, manual retry, customer match and choice, notices once per public change, invoice notice, reminder, team, mail failure and retry, receipts off by default, receipt settings, prepayment, closing, withheld and refund receipts, lost, rejected, stuck and manual receipts, demo DB unchanged')
 } finally {
   await browser?.close()
   server.kill()
