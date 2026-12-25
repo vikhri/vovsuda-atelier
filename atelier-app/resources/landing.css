@@ -4,24 +4,21 @@ h1,h2,h3 { font-weight:400; margin:0; text-wrap:balance; letter-spacing:-.01em }
 p,dd,figure { margin:0; text-wrap:pretty }
 b { font-weight:500 }
 img { display:block }
-.hero { display:grid; grid-template-columns:7fr 4fr 1.4fr; height:clamp(640px,calc(100svh - 127px),880px); border-bottom:1px solid var(--line) }
+/* Кнопки видны без прокрутки. Высота минимальная: если содержимое выше экрана, блок растёт, а не наезжает на следующий. */
+.hero { display:grid; grid-template-columns:7fr 5fr; min-height:clamp(480px,calc(100svh - 127px),880px); border-bottom:1px solid var(--line) }
 .hero-photo { position:relative; overflow:hidden; background:#f4f4f2 }
-.hero-photo img { width:100%; height:100%; object-fit:cover; object-position:50% 18% }
+.hero-photo img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:50% 10% }
 .hero-photo figcaption { position:absolute; left:var(--s6); bottom:var(--s5); font-size:13px; color:var(--ink-2) }
-.hero-label { display:flex; flex-direction:column; justify-content:center; padding:var(--s7); gap:var(--s6) }
-.hero-label h1 { font-size:clamp(38px,3.7vw,56px); line-height:1.04; letter-spacing:-.02em }
-.lede { font-size:18px; color:var(--on-taupe-2); max-width:34ch; margin-top:var(--s4) }
+.hero-label { display:flex; flex-direction:column; justify-content:center; padding:var(--s6) var(--s7); gap:var(--s5) }
+.hero-label h1 { font-size:clamp(32px,2.8vw,48px); line-height:1.08; letter-spacing:-.02em }
+.lede { font-size:18px; color:var(--on-taupe-2); margin-top:var(--s3) }
 .hero-do { display:grid; gap:var(--s5) }
 .routes { display:grid; border-top:1px dashed var(--stitch) }
-.route { display:grid; grid-template-columns:1fr auto; align-items:center; gap:var(--s3); padding:var(--s4) 0; border-bottom:1px dashed var(--stitch); text-decoration:none; color:var(--on-taupe-2); font-size:14px }
+.route { display:grid; grid-template-columns:1fr auto; align-items:center; gap:var(--s3); padding:var(--s3) 0; border-bottom:1px dashed var(--stitch); text-decoration:none; color:var(--on-taupe-2); font-size:14px }
 .route b { display:block; font-size:17px; color:#fff }
 .route .icon { transition:transform .2s var(--ease) }
 .route:hover .icon { transform:translateX(4px) }
 .hero-actions { display:flex; gap:var(--s3); flex-wrap:wrap }
-.care { padding:var(--s8) var(--s5) var(--s7); border-left:1px solid var(--line); font-size:13px; color:var(--ink-2) }
-.care ol { list-style:none; margin:0; padding:0; display:grid; gap:var(--s4) }
-.care b { display:block; color:var(--ink); font-size:14px }
-.care-key { font-size:12px; letter-spacing:.14em; text-transform:uppercase; font-weight:500; color:var(--ink); margin-bottom:var(--s4) }
 .wrap { max-width:1320px; margin:0 auto; padding:0 var(--s6) }
 .section { padding:var(--s9) 0 }
 .section + .section { border-top:1px solid var(--line) }
@@ -60,14 +57,16 @@ img { display:block }
 .closing .hero-actions { justify-content:flex-end }
 .demo-note { padding:var(--s5) var(--s6); font-size:13px; color:var(--ink-2) }
 
+@media (min-width:821px) and (max-height:640px) {
+  .route { padding:var(--s2) 0 }
+}
 @media (max-width:1100px) {
   .hero { grid-template-columns:6fr 5fr }
-  .care { display:none }
   .start { grid-template-columns:1fr }
   .path { grid-template-columns:repeat(3,1fr); row-gap:var(--s6) }
 }
 @media (max-width:820px) {
-  .hero { grid-template-columns:1fr; height:auto }
+  .hero { grid-template-columns:1fr; min-height:0 }
   .hero-photo { height:40svh; min-height:260px }
   .hero-photo figcaption { display:none }
   .hero-do .hero-actions { order:-1 }
