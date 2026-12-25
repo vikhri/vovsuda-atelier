@@ -7,6 +7,8 @@ defineProps<{
   request: { service: string; repair: boolean; garment: string; customer: string; date: string | null; files: number; link: boolean } | null
   /** Почта той же заявки, тоже на один показ. */
   email: string | null
+  /** Почта, с которой клиент сейчас в кабинете. */
+  account: string | null
   stand: boolean
 }>()
 </script>
@@ -20,7 +22,9 @@ defineProps<{
           <p>Спасибо! Мы позвоним в рабочее время, чтобы обсудить детали, сроки и стоимость. Если захотите что-то добавить,
             назовите номер заявки.</p>
           <p v-if="email">Заявка оформлена на почту <b>{{ email }}</b>.</p>
-          <p>Заявка уже видна в «Моих заказах», а когда мы оформим заказ, он появится там же. Вход — по {{ email ? 'этой почте' : 'почте из заявки' }} и коду из письма.</p>
+          <p>Заявка уже видна в «Моих заказах», а когда мы оформим заказ, он появится там же.
+            <template v-if="!account">Вход — по {{ email ? 'этой почте' : 'почте из заявки' }} и коду из письма.</template>
+            <template v-else-if="email && email !== account">Сейчас вы вошли с почтой {{ account }}: выйдите из кабинета и войдите с новой.</template></p>
           <div class="acts">
             <a class="btn" href="/atelier/">Вернуться в ателье</a>
             <a class="btn ghost" href="/atelier/kabinet">Мои заказы</a>

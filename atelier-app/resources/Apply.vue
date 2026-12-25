@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { useForm } from '@inertiajs/vue3'
+import { router, useForm } from '@inertiajs/vue3'
 import ClientShell from './ClientShell.vue'
+import DateField from './DateField.vue'
 import FieldError from './FieldError.vue'
 import Icon from './Icon.vue'
 import RequestLabel from './RequestLabel.vue'
+import { isDate } from './date'
 import { models } from './models'
 import { PHONE_RULE, typePhone } from './phone'
 const props = defineProps<{
@@ -13,6 +15,9 @@ const props = defineProps<{
   policy: string
   started: string
   uuid: string
+  /** Почта вошедшего клиента. */
+  account: string | null
+  today: string
   stand: boolean
   limits: { files: number; mb: number }
 }>()
@@ -34,13 +39,12 @@ const hints: Record<string, string> = {
 }
 const errors: Partial<Record<keyof typeof form.errors, string>> = {
   service: 'Выберите услугу', garment: 'Опишите изделие', customer: 'Укажите имя', phone: 'Нужен российский номер: +7 и ещё 10 цифр',
-  email: 'Проверьте почту', desired_date: 'Выберите дату не раньше сегодняшней',
+  email: 'Проверьте почту', desired_date: 'Проверьте дату: нужны день, месяц и год, например 01.06.2031',
   reference_url: 'Нужна ссылка, начинающаяся с https://', consent_pd: 'Без согласия мы не сможем принять заявку',
 }
 const repair = computed(() => form.service === 'repair')
 const types: Record<string, string> = { 'image/jpeg': 'JPG', 'image/png': 'PNG', 'image/webp': 'WebP', 'application/pdf': 'PDF' }
 const notice = ref('')
-const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 
 /** Файлы из выбора, перетаскивания и буфера обмена: тип, размер и число проверяются сразу. */
 const previews = ref<string[]>([])
@@ -83,18 +87,79 @@ function checkPhone() {
   if (!ok) form.setError('phone', errors.phone!)
   return ok
 }
+function checkDate() {
+  const day = form.desired_date, ok = !day || (isDate(day) && day >= props.today)
+  if (!ok) form.setError('desired_date', errors.desired_date!)
+  return ok
+}
 // Ошибка у поля исчезает, как только его поправили.
 for (const key of Object.keys(errors) as (keyof typeof errors)[]) watch(() => (form.data() as Record<string, unknown>)[key], () => form.clearErrors(key))
 
 const root = ref<HTMLFormElement>()
 async function focusError() {
   await nextTick()
-  root.value?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus()
+  root.value?.querySelector<HTMLElement>('[aria-invalid=true], .notice')?.focus()
 }
-function send() {
-  if (!checkPhone()) return focusError()
-  form.post('/atelier/zayavka', { forceFormData: true, onError: focusError })
+
+/** Клиент вошёл в кабинет, и заявка идёт на его почту: её берёт из сессии сервер, про Telegram он знает из прошлых ответов. */
+const other = ref(false)
+const signed = computed(() => props.account !== null && !other.value)
+/** Вход сменился, пока форму заполняли: заявка не ушла, почту нужно проверить. */
+const changed = ref('')
+watch(() => props.account, (now, before) => {
+  // Почту в форме указали сами, вход на неё не влияет.
+  if (!before || other.value) return void (other.value = true)
+  changed.value = now ? 'Теперь вы в кабинете с другой почтой' : 'Вход в кабинет закончился'
+  if (!now) form.email = before
+})
+
+/** Идёт отправка, включая ожидание и продление страницы. */
+const busy = ref(false)
+/** Раньше этого времени сервер примет отправку за бота, см. RequestController::MIN_SECONDS. */
+let ready = 0
+function renew() {
+  form.started = props.started
+  ready = Date.now() + 3500
 }
+let retried = false
+async function send(again = false) {
+  if (busy.value) return
+  if ([checkDate(), checkPhone()].includes(false)) return focusError()
+  busy.value = true
+  retried = again
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, ready - Date.now())))
+  form.transform(data => signed.value ? { ...data, account: props.account, email: '', no_telegram: false } : data)
+    .post('/atelier/zayavka', {
+      forceFormData: true,
+      onBefore: () => { changed.value = '' },
+      async onError(failed) {
+        await nextTick()
+        if ('started' in failed) renew()
+        focusError()
+      },
+      onFinish: () => { if (!expired) busy.value = false },
+    })
+}
+/** Сессия истекла: вместо страницы ошибки получаем новую и отправляем ещё раз. Если вместе с ней закончился вход, сначала спросим почту. */
+let expired = false
+async function recover() {
+  expired = true
+  const from = signed.value ? props.account : null
+  const ok = await new Promise<boolean>(resolve => router.reload({
+    only: ['account', 'started', 'today'], onSuccess: () => resolve(true), onFinish: () => resolve(false),
+  }))
+  await nextTick()
+  expired = busy.value = false
+  if (!ok) return
+  renew()
+  if (from && props.account !== from) focusError()
+  else send(true)
+}
+onBeforeUnmount(router.on('invalid', event => {
+  if (event.detail.response.status !== 419 || retried) return
+  event.preventDefault()
+  recover()
+}))
 </script>
 
 <template>
@@ -104,7 +169,7 @@ function send() {
         <h1>Заявка в ателье</h1>
         <p class="sub">Расскажите, что хотите сшить или поправить. Мы позвоним, чтобы обсудить
           детали, сроки и стоимость.</p>
-        <form ref="root" novalidate @submit.prevent="send">
+        <form ref="root" novalidate @submit.prevent="send()">
           <fieldset :aria-describedby="form.errors.service ? 'e-service' : undefined">
             <legend>Что нужно сделать</legend>
             <label v-for="(title, key) in services" :key="key" class="choice">
@@ -127,6 +192,8 @@ function send() {
               :aria-invalid="!!form.errors.customer" aria-describedby="e-customer">
             <FieldError v-if="form.errors.customer" id="e-customer">{{ errors.customer }}</FieldError>
           </div>
+          <p v-if="changed" class="notice alert" role="alert" tabindex="-1"><Icon name="alert" /><span>{{ changed }}, и заявка пока не отправлена.
+            Всё, что вы заполнили, осталось в форме. Проверьте почту{{ account ? '' : ' и отметку про Telegram' }} и нажмите «Отправить заявку» ещё раз.</span></p>
           <div class="pair">
             <div class="field">
               <label for="phone">Телефон</label>
@@ -134,12 +201,18 @@ function send() {
                 placeholder="+7 900 000-00-00" :aria-invalid="!!form.errors.phone" aria-describedby="e-phone" @input="phone" @blur="checkPhone">
               <FieldError v-if="form.errors.phone" id="e-phone">{{ errors.phone }}</FieldError>
             </div>
-            <div class="field">
+            <div v-if="signed" class="field">
+              <span class="lbl">Заявка оформится на почту</span>
+              <span class="account">{{ account }}</span>
+              <button type="button" class="link" @click="other = true">Указать другую почту</button>
+            </div>
+            <div v-else class="field">
               <label for="email">Почта</label>
               <input id="email" v-model="form.email" class="input" type="email" autocomplete="email" required
                 :aria-invalid="!!form.errors.email" aria-describedby="e-email h-email">
               <FieldError v-if="form.errors.email" id="e-email">{{ errors.email }}</FieldError>
               <span id="h-email" class="hint">По ней вы войдёте в кабинет и увидите заявку, заказ и примерки</span>
+              <button v-if="account" type="button" class="link" @click="other = false">Оформить на {{ account }}</button>
             </div>
           </div>
           <div class="field">
@@ -150,9 +223,8 @@ function send() {
           <div class="pair">
             <div class="field">
               <label for="date">Когда нужно изделие <span class="opt">— необязательно</span></label>
-              <input id="date" v-model="form.desired_date" class="input" type="date" :min="today"
-                :aria-invalid="!!form.errors.desired_date" aria-describedby="e-date">
-              <FieldError v-if="form.errors.desired_date" id="e-date">{{ errors.desired_date }}</FieldError>
+              <DateField id="date" v-model="form.desired_date" :min="today" :invalid="!!form.errors.desired_date" describedby="e-date" @done="checkDate" />
+              <FieldError v-if="form.errors.desired_date" id="e-date">{{ isDate(form.desired_date) ? 'Выберите дату не раньше сегодняшней' : errors.desired_date }}</FieldError>
             </div>
             <div class="field">
               <label for="link">Ссылка на пример <span class="opt">— необязательно</span></label>
@@ -187,7 +259,7 @@ function send() {
             </select>
           </div>
           <div class="checks">
-            <label class="check">
+            <label v-if="!signed" class="check">
               <input v-model="form.no_telegram" type="checkbox">
               <span>У меня нет Telegram или неудобно получать в нём сообщения. О заказе мы в любом случае пишем на почту</span>
             </label>
@@ -206,11 +278,11 @@ function send() {
           <label class="trap" aria-hidden="true">Сайт<input v-model="form.website" tabindex="-1" autocomplete="off"></label>
           <FieldError v-if="form.errors.started">{{ form.errors.started }}</FieldError>
           <progress v-if="form.progress" :value="form.progress.percentage" max="100" aria-label="Отправка файлов"></progress>
-          <div><button class="btn" :class="{ loading: form.processing }" :disabled="form.processing">Отправить заявку</button></div>
+          <div><button class="btn" :class="{ loading: busy }" :disabled="busy">Отправить заявку</button></div>
         </form>
       </div>
       <RequestLabel :service="services[form.service]" :repair="repair" :garment="form.garment" :customer="form.customer"
-        :date="form.desired_date" :files="form.files.length" :link="!!form.reference_url">
+        :date="isDate(form.desired_date) ? form.desired_date : null" :files="form.files.length" :link="!!form.reference_url">
         Ярлык заполняется по мере ввода. После отправки заявка сразу появится в «Моих заказах».
       </RequestLabel>
     </main>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { place } from './place'
 /** Меню у кнопки: на компьютере рядом с ней, на телефоне — панель снизу. Пункты — элементы с role="menuitem" или "menuitemradio". */
 defineProps<{ title: string; label?: string; disabled?: boolean }>()
 defineOptions({ inheritAttrs: false })
@@ -12,12 +13,7 @@ const items = () => [...panel.value?.querySelectorAll<HTMLElement>('[role^=menui
 async function show() {
   open.value = true
   await nextTick()
-  const from = trigger.value!.getBoundingClientRect(), { offsetWidth: w, offsetHeight: h } = panel.value!
-  const under = from.bottom + 4 + h < innerHeight || from.top < h + 12
-  at.value = {
-    '--x': Math.max(8, Math.min(from.left, innerWidth - w - 8)) + 'px',
-    '--y': Math.max(8, under ? Math.min(from.bottom + 4, innerHeight - h - 8) : from.top - h - 4) + 'px',
-  }
+  at.value = place(trigger.value!, panel.value!)
   const list = items()
   ;(list.find(item => item.getAttribute('aria-checked') === 'true') ?? list[0])?.focus({ preventScroll: true })
   addEventListener('resize', close)
