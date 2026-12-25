@@ -8,9 +8,9 @@ import OrderCard from './OrderCard.vue'
 import OrderForm from './OrderForm.vue'
 import RequestCard from './RequestCard.vue'
 import StaffBar from './StaffBar.vue'
-import { moveStage, moving, toast, undoStage } from './move'
+import { changeStage, moving, reaches, toast } from './move'
 import { cards, DONE, useDesk, type Card, type Column } from './queue'
-import { wide } from './screen'
+import { picking, wide } from './screen'
 import type { Order, OrderRequest, Titles } from './format'
 
 /** Рабочее место: на компьютере доска и карточка поверх неё, на телефоне список и карточка отдельным экраном. */
@@ -56,16 +56,16 @@ function typed(event: Event) {
 const leave = () => !dirty || confirm('Закрыть карточку? Введённое не сохранится.')
 const shut = () => { if (leave()) router.visit('/atelier/orders', { preserveState: true, preserveScroll: true }) }
 function escape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && props.card && wide.value && !document.querySelector('dialog[open]')) shut()
+  if (event.key === 'Escape' && props.card && wide.value && !document.querySelector('dialog[open]') && !picking()) shut()
 }
 const offs = [router.on('success', () => { dirty = false })]
 onMounted(() => addEventListener('keydown', escape))
 onBeforeUnmount(() => { removeEventListener('keydown', escape); offs.forEach(off => off()); clearTimeout(timer) })
 
-// Перетаскивание — вторая возможность, основная — меню на карточке. Правила те же: только разрешённые переходы.
+// Перетаскивание — вторая возможность, основная — список на карточке. Правила те же.
 const dragged = ref<Card | null>(null)
 const over = ref('')
-const fits = (key: string) => !!dragged.value?.order && (dragged.value.order.moves.includes(key) || dragged.value.order.undo?.to === key)
+const fits = (key: string) => !!dragged.value?.order && reaches(dragged.value.order, key)
 function grab(event: DragEvent, card: Card) {
   event.dataTransfer!.effectAllowed = 'move'
   event.dataTransfer!.setData('text/plain', card.title)
@@ -79,12 +79,9 @@ function drop(key: string) {
   if (!card?.order || key === card.place) return
   if (!ok) {
     toast.value = { alert: true, text: key === DONE ? 'Выдачу отмечают в карточке заказа, в блоке «Получение»' : 'Сразу в эту стадию перевести нельзя' }
-  } else if (card.order.moves.includes(key)) moveStage(card.order, key, props)
-  else undoStage(card.order, props)
+  } else changeStage(card.order, key, props)
 }
 
-// Стадию успели сменить ещё раз: кнопка вернула бы уже не тот перевод.
-const back = computed(() => props.orders.find(o => o.id === toast.value?.order && o.stage === toast.value.to && o.undo))
 let timer = 0
 /** Сообщение уходит само, но не пока на нём курсор или фокус. */
 const hold = () => clearTimeout(timer)
@@ -150,7 +147,6 @@ watch(toast, now => { hold(); if (now) wait() }, { immediate: true })
     <div aria-live="polite">
       <div v-if="toast" class="toast" :class="{ bad: toast.alert }" @mouseenter="hold" @mouseleave="wait" @focusin="hold" @focusout="wait">
         <p>{{ toast.text }}<small v-if="toast.note">{{ toast.note }}</small></p>
-        <button v-if="back" type="button" class="undo" @click="undoStage(back, $props)">Вернуть</button>
         <button type="button" aria-label="Убрать сообщение" @click="toast = null"><Icon name="close" small /></button>
       </div>
     </div>

@@ -14,7 +14,7 @@ import Payments from './Payments.vue'
 import StageBlock from './StageBlock.vue'
 import { CRM_STATE, tel, type Order, type Titles } from './format'
 import { dueOf } from './queue'
-import { goTo, problems, step } from './step'
+import { problems, step } from './step'
 import { story } from './story'
 
 /** Карточка заказа из отдельных блоков. Действие есть только в своём блоке, закрашенная кнопка одна: её выбирает step.ts. */
@@ -29,7 +29,7 @@ const trouble = (block: string) => wrong.value.some(p => p.block === block)
 <template>
   <CardHead :title="order.garment" :who="order.customer" :no="'№ ' + order.id" :due="due.due" :tone="due.tone" />
   <div v-if="wrong.length" class="wrongs">
-    <button v-for="item in wrong" :key="item.text" type="button" class="notice alert" @click="goTo(item.block)"><Icon name="alert" />{{ item.text }}</button>
+    <p v-for="item in wrong" :key="item.text" class="notice alert"><Icon name="alert" />{{ item.text }}</p>
   </div>
   <StageBlock :order="order" :titles="titles" :now="now" />
   <div class="grid2">

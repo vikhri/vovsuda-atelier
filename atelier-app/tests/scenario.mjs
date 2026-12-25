@@ -206,13 +206,12 @@ try {
   await signIn(payer, payerMail)
   assert.equal((await find()).stage, 'sewing')
   const stagePath = '/orders/' + initial.id + '/stage'
-  /** Смена стадии в карточке: меню на стрелке нынешней стадии. */
+  /** Смена стадии в карточке: выбор из списка. */
   const moveTo = async (page, title, count) => {
-    await page.locator('.acard .path').getByRole('button', { name: 'Стадия' }).click()
-    await page.getByRole('menuitem', { name: title }).click()
+    await page.locator('.acard').getByRole('combobox', { name: 'Стадия' }).selectOption({ label: title })
     await page.waitForFunction(n => document.querySelectorAll('.story li').length === n, count)
   }
-  await moveTo(admin, 'Перевести в «Финальная отделка»', 2)
+  await moveTo(admin, 'Финальная отделка', 2)
   for (const [data, expected] of [
     [{ from: 'finishing', to: 'sewing' }, 422], [{ from: 'sewing', to: 'fixes' }, 422],
     [{ from: 'finishing', to: 'issued' }, 422], [{ from: 'sewing', to: 'finishing' }, 302],
@@ -279,12 +278,13 @@ try {
     assert(!/Not Found|Forbidden|другой почтой/.test(page))
   }
   await masterCard.getByText('Проверить рукав').waitFor()
-  assert.match(await masterCard.locator('.path .now').textContent(), /Готово к выдаче/)
-  await moveTo(master, 'Вернуть в «Вносим правки»', 5)
-  await moveTo(master, 'Вернуть в «Финальная отделка»', 6)
-  await moveTo(master, 'Перевести в «Готово к выдаче»', 7)
-  await moveTo(master, 'Перевести в «Вносим правки»', 8)
-  assert.match(await masterCard.locator('.path .now').textContent(), /Вносим правки/)
+  assert.equal(await masterCard.locator('select.stage').inputValue(), 'ready')
+  // Два возврата подряд, затем переводы из карточки.
+  for (let i = 0; i < 2; i++) assert.equal(await post(master, stagePath + '/undo', { change: (await find()).undo.id }), 302)
+  await master.reload()
+  await moveTo(master, 'Готово к выдаче', 7)
+  await moveTo(master, 'Вносим правки', 8)
+  assert.equal(await masterCard.locator('select.stage').inputValue(), 'fixes')
   assert.equal(await post(master, stagePath + '/undo', { change: staged.undo.id }), 302)
   const reworked = await find()
   assert.equal(reworked.stage, 'fixes')
@@ -485,7 +485,7 @@ try {
   assert.equal(await post(admin, '/orders/' + plain.id + '/email', { email: 'x-' + payerMail }), 302)
 
   {
-    // Доска на компьютере: колонки, смена стадии с карточки меню и мышью, возврат, карточка поверх доски, клавиатура.
+    // Доска на компьютере: колонки, смена стадии списком и мышью, возврат, карточка поверх доски, клавиатура.
     assert.equal(await post(admin, '/orders', { customer: 'Тест Досочкин', phone: '+70000000044', email: payerMail, garment: 'Доска ' + tag,
       service: 'pattern', due: '2031-07-01', price: '1000', deposit: '500' }), 302)
     const { id } = (await queue(admin)).find(o => o.garment === 'Доска ' + tag)
@@ -499,18 +499,52 @@ try {
     await desk.getByLabel('Поиск').fill('Доска ' + tag)
     const spot = title => desk.getByRole('region', { name: title }).locator(`[data-card=order${id}]`)
     const stageOf = async () => (await byId(admin, id)).stage
-    // Меню с клавиатуры: только разрешённые переходы. После смены остаёмся на доске, ошибку можно сразу вернуть.
-    await spot('В пошиве').getByRole('button', { name: 'Стадия' }).focus()
-    await desk.keyboard.press('Enter')
-    assert.deepEqual(await desk.getByRole('menuitem').allTextContents(), ['Перевести в «Вносим правки»', 'Перевести в «Финальная отделка»'])
+    // Список: все стадии, выбрать можно только разрешённые. Стрелка, буква и Escape стадию не меняют, меняет Enter.
+    const pick = title => spot(title).getByRole('combobox', { name: 'Стадия' })
+    const options = title => pick(title).evaluate(node => [...node.options].map(option => [option.label, option.disabled]))
+    assert.deepEqual(await options('В пошиве'),
+      [['В пошиве', false], ['Вносим правки', false], ['Финальная отделка', false], ['Готово к выдаче', true]])
+    const opened = () => desk.waitForFunction(() => document.querySelector('select:open'))
+    const closed = () => desk.waitForFunction(() => !document.querySelector('select:open'))
+    let sent = 0
+    desk.on('request', request => { if (request.method() === 'POST') sent++ })
+    for (const key of ['ArrowDown', 'End', 'a']) {
+      await pick('В пошиве').focus()
+      await desk.keyboard.press(key)
+      await opened()
+      await desk.keyboard.press('ArrowDown')
+      await desk.keyboard.press('Escape')
+      await closed()
+    }
+    assert.deepEqual([sent, await pick('В пошиве').inputValue(), await stageOf()], [0, 'sewing', 'sewing'])
+    await desk.keyboard.press('ArrowDown')
+    await opened()
+    await desk.keyboard.press('ArrowDown')
     await desk.keyboard.press('ArrowDown')
     await desk.keyboard.press('Enter')
     await spot('Финальная отделка').waitFor()
     assert.deepEqual([desk.url(), await stageOf()], [base + '/orders', 'finishing'])
     await desk.getByText(`Доска ${tag}: «Финальная отделка»`).waitFor()
-    await desk.getByRole('button', { name: 'Вернуть', exact: true }).click()
+    // Прежняя стадия — такой же пункт, выбор возвращает последний перевод.
+    await pick('Финальная отделка').selectOption({ label: 'В пошиве' })
     await spot('В пошиве').waitFor()
     assert.equal(await stageOf(), 'sewing')
+    // Сервер отказал: стадию уже сменили в другом окне. Видна настоящая.
+    for (const to of ['fixes', 'finishing']) assert.equal(await post(admin, `/orders/${id}/stage`, { from: await stageOf(), to }), 302)
+    await pick('В пошиве').selectOption({ label: 'Вносим правки' })
+    await desk.getByText('Стадия уже изменена').waitFor()
+    await spot('Финальная отделка').waitFor()
+    assert.equal(await pick('Финальная отделка').inputValue(), 'finishing')
+    // Связь пропала: выбор не остаётся на экране.
+    await desk.route('**/stage', route => route.abort(), { times: 1 })
+    desk.removeListener('pageerror', console.error)
+    await pick('Финальная отделка').selectOption({ label: 'Готово к выдаче' })
+    await desk.getByText('Не сохранилось').waitFor()
+    assert.equal(await pick('Финальная отделка').inputValue(), 'finishing')
+    desk.on('pageerror', console.error)
+    for (let i = 0; i < 2; i++) assert.equal(await post(admin, `/orders/${id}/stage/undo`, { change: (await byId(admin, id)).undo.id }), 302)
+    await desk.getByRole('button', { name: 'Обновить' }).click()
+    await spot('В пошиве').waitFor()
     // Мышью: в неразрешённую стадию и в «Закрытые» карточка не переезжает.
     for (const [title, text] of [['Готово к выдаче', 'Сразу в эту стадию перевести нельзя'], ['Закрытые', 'Выдачу отмечают в карточке заказа']]) {
       await spot('В пошиве').locator('.bc-title').dragTo(desk.getByRole('region', { name: title }).locator('.cards'))
@@ -520,11 +554,12 @@ try {
     await spot('В пошиве').locator('.bc-title').dragTo(desk.getByRole('region', { name: 'Вносим правки' }).locator('.cards'))
     await spot('Вносим правки').waitFor()
     assert.equal(await stageOf(), 'fixes')
-    // Перетащить назад — это возврат последнего перевода.
+    // Назад правила не пускают: перетаскивание возвращает последний перевод.
     await spot('Вносим правки').locator('.bc-title').dragTo(desk.getByRole('region', { name: 'В пошиве' }).locator('.cards'))
     await spot('В пошиве').waitFor()
     assert.deepEqual((await byId(admin, id)).history.map(h => [h.to_stage, h.revert]),
-      [['sewing', false], ['finishing', false], ['sewing', true], ['fixes', false], ['sewing', true]])
+      [['sewing', false], ['finishing', false], ['sewing', true], ['fixes', false], ['finishing', false], ['fixes', true], ['sewing', true],
+        ['fixes', false], ['sewing', true]])
     // Карточка открывается поверх доски, Escape закрывает её и возвращает фокус. Набранное без вопроса не теряется.
     await spot('В пошиве').getByRole('link', { name: 'Доска ' + tag }).press('Enter')
     const sheet = desk.getByRole('dialog', { name: 'Доска ' + tag })
@@ -787,7 +822,7 @@ try {
     [wanted, '2031-06-01'])
   await admin.getByLabel('Стоимость').fill('5000')
   await admin.locator('form.create').getByRole('button', { name: 'Создать заказ' }).click()
-  await requestCard.locator('.path').waitFor()
+  await requestCard.locator('select.stage').waitFor()
   requests = await requestsOf()
   assert(!requests.some(r => r.id === requestId))
   const made = (await queue(master)).find(o => o.garment === wanted)

@@ -8,7 +8,6 @@ import Fold from './Fold.vue'
 import Icon from './Icon.vue'
 import Notices from './Notices.vue'
 import { closeRequest, moving } from './move'
-import { goTo } from './step'
 import { changedAt, day, tel, type OrderRequest } from './format'
 
 const props = defineProps<{ request: OrderRequest; services: Record<string, string>; heard: Record<string, string> }>()
@@ -22,7 +21,7 @@ const source = () => [props.request.heard_from ? props.heard[props.request.heard
   <CardHead :title="request.garment" :who="request.customer" :no="'заявка № ' + request.id"
     :due="request.desired_date ? 'Нужно к ' + day(request.desired_date) : 'Срок не указан'" />
   <div v-if="failed" class="wrongs">
-    <button type="button" class="notice alert" @click="goTo('letters')"><Icon name="alert" />Письмо не отправлено</button>
+    <p class="notice alert"><Icon name="alert" />Письмо не отправлено</p>
   </div>
   <Blk id="stage" :now="fresh">
     <div class="nowbox">

@@ -2,46 +2,54 @@ import { ref } from 'vue'
 import { router } from '@inertiajs/vue3'
 import type { Order, OrderRequest, Titles } from './format'
 
-/** Сообщение внизу экрана: что произошло. order и to — заказ и стадия, из которой его можно вернуть. */
-export type Toast = { text: string; note?: string; order?: number; to?: string; alert?: boolean }
+/** Сообщение внизу экрана: что произошло. */
+export type Toast = { text: string; note?: string; alert?: boolean }
 export const toast = ref<Toast | null>(null)
 /** Карточка, которую сейчас переводят: повторное нажатие не отправляется. */
 export const moving = ref<string | null>(null)
 
 /** Действие с доски оставляет на доске, из карточки — в карточке. */
 const onBoard = () => location.pathname.endsWith('/orders')
-function send(key: string, url: string, data: Record<string, string | number>, done: Toast) {
+function send(key: string, url: string, data: Record<string, string | number>, done: Toast, settled?: () => void) {
   if (moving.value) return
   moving.value = key
   toast.value = null
   const board = onBoard()
+  let answered = false
   router.post(url, { ...data, board }, {
     preserveScroll: true, preserveState: true,
     onSuccess() {
+      answered = true
       toast.value = done
       // Карточка переехала в другую колонку: фокус и взгляд идут за ней.
       if (board) requestAnimationFrame(() => {
         const card = document.querySelector<HTMLElement>(`[data-card="${key}"]`)
         card?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-        card?.querySelector<HTMLElement>('.bc-title')?.focus({ preventScroll: true })
+        card?.querySelector<HTMLElement>('select, .bc-title')?.focus({ preventScroll: true })
       })
     },
-    onError(errors) { toast.value = { text: Object.values(errors)[0] || 'Обновите страницу и повторите', alert: true } },
-    onFinish() { moving.value = null },
+    onError(errors) {
+      answered = true
+      toast.value = { text: Object.values(errors)[0] || 'Обновите страницу и повторите', alert: true }
+    },
+    onFinish(visit) {
+      if (!answered && !visit.cancelled && !visit.interrupted) toast.value = { text: 'Не сохранилось. Проверьте связь и повторите', alert: true }
+      moving.value = null
+      settled?.()
+    },
   })
 }
 
-export function moveStage(order: Order, to: string, titles: Titles) {
-  send('order' + order.id, `/atelier/orders/${order.id}/stage`, { from: order.stage, to }, {
-    text: `${order.garment}: «${titles.stages[to]}»`, order: order.id, to,
-    note: to === 'ready' ? 'Если вернуть в течение 10 минут, клиент не получит письмо о готовности.' : undefined,
-  })
-}
-export function undoStage(order: Order, titles: Titles) {
-  if (!order.undo) return
-  send('order' + order.id, `/atelier/orders/${order.id}/stage/undo`, { change: order.undo.id }, {
-    text: `${order.garment}: снова «${titles.stages[order.undo.to]}»`,
-  })
+/** Куда можно перевести заказ: по правилам или возвратом последнего перевода. Решает сервер. */
+export const reaches = (order: Order, to: string) => order.moves.includes(to) || order.undo?.to === to
+/** Смена стадии выбором или перетаскиванием. Если по правилам туда не перевести, это возврат последнего перевода. */
+export function changeStage(order: Order, to: string, titles: Titles, settled?: () => void) {
+  if (!reaches(order, to)) return settled?.()
+  const [path, data] = order.moves.includes(to) ? ['stage', { from: order.stage, to }] as const : ['stage/undo', { change: order.undo!.id }] as const
+  send('order' + order.id, `/atelier/orders/${order.id}/${path}`, data, {
+    text: `${order.garment}: «${titles.stages[to]}»`,
+    note: to === 'ready' ? 'Если в течение 10 минут выбрать другую стадию, клиент не получит письмо о готовности.' : undefined,
+  }, settled)
 }
 export const closeRequest = (request: OrderRequest, to: 'new' | 'closed') =>
   send('request' + request.id, `/atelier/requests/${request.id}/status`, { from: request.status, to }, {

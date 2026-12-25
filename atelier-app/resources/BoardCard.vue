@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Link } from '@inertiajs/vue3'
 import Icon from './Icon.vue'
-import StageMenu from './StageMenu.vue'
+import RequestMenu from './RequestMenu.vue'
+import StageSelect from './StageSelect.vue'
 import { moving } from './move'
 import { DONE, type Card } from './queue'
 import type { Titles } from './format'
@@ -16,6 +17,7 @@ defineProps<{ card: Card; titles: Titles; open: boolean }>()
     <p class="bc-line"><span class="bc-who">{{ card.who }}<span class="bc-no">{{ card.no }}</span></span>
       <span v-if="card.due" class="bc-due" :class="card.tone">{{ card.due }}</span></p>
     <p v-if="card.status" class="bc-status" :class="{ alert: card.status.alert }"><Icon :name="card.status.icon" small />{{ card.status.text }}</p>
-    <StageMenu :order="card.order" :request="card.request" :titles="titles" />
+    <StageSelect v-if="card.order" :order="card.order" :titles="titles" />
+    <RequestMenu v-else-if="card.request" :request="card.request" />
   </article>
 </template>

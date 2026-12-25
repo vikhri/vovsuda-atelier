@@ -1,14 +1,14 @@
 import { INVOICE, lower, meetingTitle, money, when, whenLong, type Meeting, type Order, type Titles } from './format'
 import type { IconName } from './Icon.vue'
 
-/** Блоки карточки: к ним ведут подсказка «Сейчас» и предупреждения. */
+/** Блоки карточки. */
 export const BLOCKS = {
   stage: 'Стадия', task: 'Задание', meet: 'Примерки', client: 'Клиент', pay: 'Оплата', hand: 'Получение',
   letters: 'Письма клиенту', crm: 'RetailCRM',
 }
 export type Block = keyof typeof BLOCKS
 /** Действие, которое нужно сделать сейчас. Его кнопка одна на карточке закрашена. */
-export type Main = 'confirm' | 'held' | 'move' | 'outcome' | 'meet' | 'bill' | 'email' | 'refund' | 'receive' | 'issue' | 'send' | 'deliver' | 'ready'
+export type Main = 'confirm' | 'held' | 'move' | 'outcome' | 'meet' | 'bill' | 'email' | 'refund' | 'receive' | 'issue' | 'send' | 'deliver'
 export type Step = {
   title: string; meta: string; block: Block | null; main: Main | null
   /** Коротко, для карточки на доске. */
@@ -71,9 +71,9 @@ export function step(order: Order, titles: Titles): Step {
   }
 
   const ready = titles.stages.ready
-  if (order.stage === 'finishing') return make('Закончите отделку', `Потом переведите заказ в «${ready}»`, 'stage', 'ready')
+  if (order.stage === 'finishing') return make('Закончите отделку', `Потом выберите стадию «${ready}»`, 'stage')
   if (order.service === 'repair' && order.moves.includes('ready')) {
-    return make('Закончите работу над вещью', `Потом переведите заказ в «${ready}». Примерку назначьте, если она нужна`, 'stage', 'ready')
+    return make('Закончите работу над вещью', `Потом выберите стадию «${ready}». Примерку назначьте, если она нужна`, 'stage')
   }
   if (order.can_meet && ['sewing', 'fixes'].includes(order.stage)) {
     return make(order.stage === 'fixes' ? 'Назначьте следующую примерку' : 'Назначьте примерку', 'Предложите клиенту время', 'meet', 'meet', 'Назначить примерку', 'cal')
@@ -91,12 +91,4 @@ export function problems(order: Order): Problem[] {
   if (order.crm?.state === 'failed') list.push({ text: 'Не передан в RetailCRM', block: 'crm' })
   if (order.notices?.some(n => n.state === 'failed')) list.push({ text: 'Письмо не отправлено', block: 'letters' })
   return list
-}
-
-/** Показать блок карточки и поставить на него фокус. */
-export function goTo(block: Block) {
-  const target = document.getElementById('b-' + block)
-  if (target instanceof HTMLDetailsElement) target.open = true
-  target?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' })
-  target?.focus({ preventScroll: true })
 }
