@@ -658,6 +658,10 @@ try {
   assert.equal(requests.filter(r => r.garment === direct).length, 1)
   assert(!requests.some(r => r.garment.startsWith(direct + ' ')))
   const directRequest = requests.find(r => r.garment === direct)
+  // Последняя заявка стоит первой, иначе её не видно под старыми.
+  const newestFirst = requests.filter(r => r.status === 'new').map(r => r.id)
+  assert(directRequest.id > requestId && newestFirst.length > 1)
+  assert.deepEqual(newestFirst, [...newestFirst].sort((a, b) => b - a))
   assert.deepEqual([sent.no_telegram, directRequest.no_telegram], [true, false])
 
   // Вложения: гостю — вход, мастеру до заказа — 403, администратору — файл с защитными заголовками.
