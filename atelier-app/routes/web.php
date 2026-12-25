@@ -1,5 +1,6 @@
 <?php
 
+use App\BellController;
 use App\BillingController;
 use App\ClientController;
 use App\ClientSession;
@@ -70,6 +71,9 @@ Route::prefix('atelier')->group(function () {
         });
         Route::get('orders', [OrderController::class, 'index']);
         Route::get('orders/new', [OrderController::class, 'create']);
+        Route::get('orders/fresh', [OrderController::class, 'fresh']);
+        Route::get('bell', [BellController::class, 'show']);
+        Route::post('bell/seen', [BellController::class, 'seen']);
         Route::get('orders/{id}', [OrderController::class, 'show'])->whereNumber('id');
         Route::get('requests/{id}', [OrderController::class, 'request'])->whereNumber('id');
         Route::post('orders', [OrderController::class, 'store']);

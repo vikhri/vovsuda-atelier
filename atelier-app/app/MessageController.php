@@ -48,6 +48,7 @@ class MessageController
                     $stored[] = $saved['path'];
                     DB::table('order_message_files')->insert($saved + ['message_id' => $message, 'created_at' => now()]);
                 }
+                Bell::add('message', $order->id, null, $request->user()->id);
             });
         } catch (\Throwable $e) {
             Files::delete($stored);
