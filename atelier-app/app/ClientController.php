@@ -3,6 +3,7 @@
 namespace App;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -12,8 +13,8 @@ use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Кабинет клиентки: вход по коду из письма, свои заказы, оплаты и встречи.
- * Клиентка видит только заказы со своей почтой. Внутренние заметки, история стадий, авторы
+ * Кабинет клиентки: вход по коду из письма, свои заявки, заказы, оплаты и встречи.
+ * Клиентка видит только заявки и заказы со своей почтой. Внутренние заметки, история стадий, авторы
  * и итоги примерок ей не передаются.
  */
 class ClientController
@@ -61,8 +62,8 @@ class ClientController
     }
 
     /**
-     * Запрос кода. Ответ одинаковый для любой почты: письмо уходит, только если почта есть в заказе.
-     * Письмо отправляется после ответа, чтобы время ответа не выдавало, есть ли заказ.
+     * Запрос кода. Ответ одинаковый для любой почты: письмо уходит, только если почта есть в заказе или заявке.
+     * Письмо отправляется после ответа, чтобы время ответа не выдавало, есть ли они.
      */
     public function code(Request $request)
     {
@@ -144,7 +145,9 @@ class ClientController
         if ($paying && self::own($email, $paying)) {
             return redirect('/atelier/kabinet/orders/'.$paying.'?oplata=1');
         }
-        return Inertia::render('Cabinet', ['orders' => self::orders($email), ...self::common($email)]);
+        return Inertia::render('Cabinet', [
+            'orders' => self::orders($email), 'requests' => self::requests($email), ...self::common($email),
+        ]);
     }
 
     /** Один заказ по своему адресу. Чужой — 404. */
@@ -184,6 +187,21 @@ class ClientController
             'meetingStatuses' => Fittings::STATUSES, 'methods' => Handover::METHODS,
             'online' => Yookassa::enabled(), 'stand' => app()->environment('staging'),
         ];
+    }
+
+    /**
+     * Свои заявки без заказа, новые первыми. Почту в форме никто не подтверждает, заявку мог оставить посторонний,
+     * поэтому имени, телефона, пожеланий и файлов здесь нет.
+     */
+    private static function requests(string $email): Collection
+    {
+        return RequestController::forClient($email)->orderByDesc('id')
+            ->get(['id', 'garment', 'service', 'status', 'created_at'])
+            ->map(fn ($r) => [
+                'id' => $r->id, 'garment' => $r->garment, 'service' => $r->service, 'closed' => $r->status === 'closed',
+                // День отправки — по Москве: в БД время UTC, ночная заявка иначе получила бы вчерашнюю дату.
+                'sent' => Carbon::parse($r->created_at, 'UTC')->setTimezone('Europe/Moscow')->toDateString(),
+            ]);
     }
 
     /** Свои заказы, новые первыми, или один из них. */

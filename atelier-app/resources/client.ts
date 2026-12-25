@@ -11,6 +11,8 @@ export type ClientOrder = {
   payments: { amount: number; created_at: string }[]
   meetings: ClientMeeting[]
 }
+/** Заявка, по которой ещё нет заказа. closed — закрыта без заказа. */
+export type ClientRequest = { id: number; garment: string; service: string; closed: boolean; sent: string }
 export type ClientPage = {
   email: string
   services: Record<string, string>
@@ -22,7 +24,7 @@ export type ClientPage = {
 }
 
 /** Фото из своей заявки, а у модели из коллекции — её снимок. Иначе показываем ярлык без фото. */
-export const photo = (order: ClientOrder) => order.photo ?? models.find(([name]) => name === order.garment)?.[2] ?? null
+export const photo = (item: { garment: string; photo?: string | null }) => item.photo ?? models.find(([name]) => name === item.garment)?.[2] ?? null
 /** Встреча, по которой ещё есть что ждать или решать. */
 export const openMeeting = (order: ClientOrder) =>
   order.cancelled ? undefined : order.meetings.find(m => ['proposed', 'confirmed', 'reschedule'].includes(m.status))

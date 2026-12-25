@@ -21,10 +21,10 @@ final class ClientCodes
         return Str::lower(trim($email));
     }
 
-    /** Код выдаётся только на почту, указанную хотя бы в одном заказе. */
+    /** Код выдаётся только на почту, по которой в кабинете есть что показать: заказ или заявка. */
     public static function known(string $email): bool
     {
-        return DB::table('orders')->where('email', $email)->exists();
+        return DB::table('orders')->where('email', $email)->exists() || RequestController::forClient($email)->exists();
     }
 
     /** Новый код, если на эту почту не выдавали код в последнюю минуту; иначе null. */

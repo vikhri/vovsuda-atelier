@@ -60,7 +60,7 @@ function resend() {
         </form>
       </template>
       <template v-else>
-        <p class="sub">Если по почте <b>{{ pending }}</b> оформлен заказ, мы отправили на неё код. Письмо приходит за пару
+        <p class="sub">Если по почте <b>{{ pending }}</b> есть заявка или заказ, мы отправили на неё код. Письмо приходит за пару
           минут, проверьте и папку «Спам». Код действует {{ minutes }} минут.</p>
         <form @submit.prevent="check.post('/atelier/kabinet/vhod')">
           <div class="field">
