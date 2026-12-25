@@ -26,7 +26,6 @@ export type Billing = {
   terms_at: string | null
   cancel: { reason: string; author: string; created_at: string } | null
   can_cancel: boolean
-  can_restore: boolean
   refunds: { amount: number; returned: number; withheld: number; reason: string; author: string; created_at: string
     state: 'done' | 'waiting' | 'failed'; failed: { id: number; amount: number; error: string }[] }[]
   refundable: number | null
@@ -111,23 +110,35 @@ export const DECISION: Record<string, string> = {
   // Итоги до #65, остались в прежних записях.
   again: 'Нужна ещё примерка', finish: 'Можно заканчивать',
 }
-export const INVOICE: Record<string, string> = { stage1: 'этап 1', stage2: 'этап 2', full: 'весь заказ', delivery: 'доставка' }
+export const INVOICE: Record<string, string> = { stage1: 'этап 1', stage2: 'этап 2', full: 'весь заказ', rest: 'остаток', delivery: 'доставка' }
 export const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
 export type Attachment = { name: string; image: boolean; url: string }
+
+/** Заявка или заказ на согласовании: цена и чего ещё не хватает, см. NEED в draft.ts. */
+export type Talk = { uuid?: string; price: number | null; deposit: number | null; missing: string[] }
+
+/** Сообщение в «Заметках и фото». uuid — ключ отправки, приходит только автору. */
+export type Message = {
+  id: number; author: string; mine: boolean; uuid: string | null; created_at: string
+  text: string | null; deleted: boolean; files: Attachment[]
+}
 
 /** Заказ на рабочем месте. Расчёты, почта, уведомления и CRM приходят только администратору. */
 export type Order = {
   id: number
   customer: string
   phone: string
-  due: string
+  due: string | null
   garment: string
   service: string
   stage: string
   /** Комментарий мастеру. */
   notes: string | null
   moves: string[]
+  /** Почему администратор не может перевести в эту стадию. */
+  blocks?: Record<string, string>
+  talk?: Talk | null
   /** Работа идёт без предоплаты. */
   unprepaid: boolean
   frozen: boolean
@@ -144,7 +155,11 @@ export type Order = {
   email?: string | null
   admin_notes?: string | null
   no_telegram?: boolean
+  /** Ник без @. */
+  telegram?: string | null
   notices?: Notice[]
+  /** Правки стоимости: было и стало. */
+  price_history?: { price: [number, number]; deposit: [number, number]; author: string; created_at: string }[]
   email_history?: { from: string | null; to: string | null; author: string; created_at: string }[]
 }
 
@@ -173,7 +188,9 @@ export type OrderRequest = {
   email: string | null
   service: string
   garment: string
-  desired_date: string | null
+  due: string | null
+  talk: Talk
+  closed_at: string | null
   wishes: string | null
   notes: string | null
   admin_notes: string | null
@@ -184,6 +201,7 @@ export type OrderRequest = {
   consent_pd_version: string
   consent_marketing_at: string | null
   no_telegram: boolean
+  telegram: string | null
   notices: Notice[]
   files: Attachment[]
 }

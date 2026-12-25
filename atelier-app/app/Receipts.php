@@ -253,7 +253,14 @@ final class Receipts
     public static function load(iterable $ids): \Illuminate\Support\Collection
     {
         return DB::table('receipts')->whereIn('order_id', $ids)->orderBy('id')
-            ->get(['id', 'order_id', 'kind', 'amount', 'state', 'error', 'created_at'])->groupBy('order_id');
+            ->get(['id', 'order_id', 'kind', 'amount', 'state', 'error', 'created_at', 'attempted_at'])->groupBy('order_id');
+    }
+
+    /** Это чек «полный расчёт», который уже ушёл в кассу: reopen его не отзовёт. */
+    public static function closed(object $receipt): bool
+    {
+        return $receipt->kind === 'closing' && $receipt->state !== 'failed'
+            && ($receipt->state !== 'new' || $receipt->attempted_at !== null);
     }
 
     /**

@@ -44,12 +44,12 @@ final class Fittings
     }
 
     /**
-     * Решения, доступные из текущей стадии. До предоплаты и во время финальной оплаты итогов нет.
+     * Решения, доступные из текущей стадии. Итог ведёт в работу, а начать её без предоплаты может только администратор.
      *
      * @return list<string>
      */
-    public static function decisions(string $stage): array
+    public static function decisions(string $stage, bool $admin): array
     {
-        return in_array($stage, ['work', 'fitting', 'ready'], true) ? array_keys(self::DECISIONS) : [];
+        return $stage !== Talk::STAGE && ($admin || $stage !== 'prepay') ? array_keys(self::DECISIONS) : [];
     }
 }

@@ -54,11 +54,6 @@ final class CrmSync
         self::add($order, 'cancel:'.Str::uuid(), 'status', 'cancelled');
     }
 
-    public static function restored(int $order, string $stage): void
-    {
-        self::add($order, 'restore:'.Str::uuid(), 'status', $stage);
-    }
-
     private static function add(int $order, string $key, string $kind, string $value): void
     {
         DB::table('crm_jobs')->insertOrIgnore([

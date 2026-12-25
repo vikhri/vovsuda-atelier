@@ -11,8 +11,8 @@ export type ClientOrder = {
   payments: { amount: number; created_at: string }[]
   meetings: ClientMeeting[]
 }
-/** Заявка, по которой ещё нет заказа. talk — на согласовании, closed — закрыта без заказа. */
-export type ClientRequest = { id: number; garment: string; service: string; talk: boolean; closed: boolean; sent: string }
+/** Заявка, по которой ещё нет заказа. talk — на согласовании, closed — закрыта без заказа. У заказа, который снова согласовывают, нет дня отправки. */
+export type ClientRequest = { id: number; garment: string; service: string; talk: boolean; closed: boolean; sent: string | null }
 export type ClientPage = {
   email: string
   services: Record<string, string>

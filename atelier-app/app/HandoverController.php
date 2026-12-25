@@ -9,14 +9,6 @@ use Illuminate\Validation\Rule;
 /** Выдача клиентке и входящая доставка. Правила — в Handover. */
 class HandoverController
 {
-    private static function record(int $order, string $field, ?string $from, ?string $to, int $by, ?int $reverts = null): int
-    {
-        return DB::table('order_handover_changes')->insertGetId([
-            'order_id' => $order, 'field' => $field, 'from_value' => $from, 'to_value' => $to,
-            'reverts_id' => $reverts, 'created_by' => $by, 'created_at' => now(),
-        ]);
-    }
-
     public function mark(Request $request, int $id)
     {
         abort_unless($request->user()->canMoveStages(), 403);
@@ -25,7 +17,7 @@ class HandoverController
         $user = $request->user();
 
         DB::transaction(function () use ($user, $id, $mark, $field, $method, $from, $to, $needsReady) {
-            $order = Orders::lock($id);
+            $order = Orders::lock($id, $user);
             if ($order->{$field} === $to) {
                 return; // Повтор той же отметки не создаёт запись.
             }
@@ -39,7 +31,7 @@ class HandoverController
                 Orders::reject('mark', 'Ждём оплату: изделие отдаём после полной оплаты');
             }
             DB::table('orders')->where('id', $id)->update([$field => $to]);
-            $change = self::record($id, $field, $from, $to, $user->id);
+            $change = Handover::record($id, $field, $from, $to, $user->id);
             // Отменённый заказ в CRM остаётся отменённым, даже когда вещь отдали.
             if ($field === 'handover_state' && $order->cancelled_at === null) {
                 CrmSync::status($id, 'handover:'.$change, $to);
@@ -49,7 +41,7 @@ class HandoverController
             }
             Notices::status($id);
         });
-        return redirect('/atelier/orders/'.$id);
+        return OrderController::home($request, $id);
     }
 
     /** Возврат последней отметки выдачи или входящей доставки. В истории остаются обе записи. */
@@ -73,7 +65,7 @@ class HandoverController
                 Orders::reject('change', 'Получение уже изменено, обновите страницу');
             }
             DB::table('orders')->where('id', $id)->update([$data['field'] => $top->from_value]);
-            $revert = self::record($id, $data['field'], $top->to_value, $top->from_value, $request->user()->id, $top->id);
+            $revert = Handover::record($id, $data['field'], $top->to_value, $top->from_value, $request->user()->id, $top->id);
             if ($data['field'] === 'handover_state' && $order->cancelled_at === null) {
                 // Отметок не осталось — в CRM возвращается стадия.
                 CrmSync::status($id, 'handover:'.$revert, $top->from_value ?? $order->stage);
@@ -105,13 +97,13 @@ class HandoverController
                     Orders::reject('method', 'Сначала отзовите счёт с доставкой');
                 }
                 // Неоплаченная доставка больше не нужна, оплаченная остаётся до возврата.
-                $fields['delivery_price'] = max(0, Billing::paid($id) - $order->price);
+                $fields['delivery_price'] = Billing::deliveryFloor($order, Billing::paid($id), Billing::deliveryPaid($id));
             }
             DB::table('orders')->where('id', $id)->update($fields);
             if (($fields['delivery_price'] ?? $order->delivery_price) !== $order->delivery_price) {
                 CrmSync::totals($id);
             }
-            self::record($id, 'handover_method', $order->handover_method, $method, $request->user()->id);
+            Handover::record($id, 'handover_method', $order->handover_method, $method, $request->user()->id);
         });
         return redirect('/atelier/orders/'.$id);
     }
@@ -132,7 +124,7 @@ class HandoverController
                 Orders::reject('shipment', 'Отправление указывается для доставки');
             }
             DB::table('orders')->where('id', $id)->update(['shipment' => $shipment]);
-            self::record($id, 'shipment', $order->shipment, $shipment, $request->user()->id);
+            Handover::record($id, 'shipment', $order->shipment, $shipment, $request->user()->id);
         });
         return redirect('/atelier/orders/'.$id);
     }

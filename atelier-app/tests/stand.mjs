@@ -1,5 +1,5 @@
-// Дымовая проверка закрытого стенда в браузере: Basic Auth, если включён, вход обеих ролей, заказ и счёт (без оплаты),
-// выдача мастеру без финансов, раздел «Сотрудники» только у администратора, главная и заявка с формы с файлом,
+// Дымовая проверка закрытого стенда в браузере: Basic Auth, если включён, вход обеих ролей, новый заказ через согласование
+// и счёт (без оплаты), выдача мастеру без финансов, сообщение мастера с фото в «Заметках и фото», раздел «Сотрудники» только у администратора, главная и заявка с формы с файлом,
 // страница входа в кабинет клиентки (без отправки письма), cookie, выход.
 // Создаёт один синтетический заказ и одну заявку.
 //   STAND_URL=https://… [STAND_BASIC=user:pass] STAND_ADMIN=email:pass STAND_MASTER=email:pass node tests/stand.mjs
@@ -52,17 +52,20 @@ try {
   const mark = randomUUID().slice(0, 8)
   const garment = 'Стендовое пальто ' + mark
   await admin.getByRole('link', { name: 'Новый заказ' }).click()
-  for (const [field, value] of Object.entries({
-    'Имя и фамилия': 'Тест Стендова', 'Телефон': '+70000000000', 'Изделие': garment,
-    'Дата выдачи': '2031-05-14', 'Стоимость': '13000', 'Первый этап': '2000',
-    'Почта клиента': 'stand-check@example.test',
-  })) await admin.getByLabel(field).fill(value)
-  await admin.getByLabel('Вид услуги').selectOption('pattern')
-  await admin.getByText('Создать заказ').click()
   const card = admin.locator('.acard')
+  // Поля сохраняются сами: заказ появляется с первым из них, остальные дописываются в него же.
+  for (const [field, value] of Object.entries({
+    'Изделие': garment, 'Срок': '14.05.2031', 'Имя и фамилия': 'Тест Стендова', 'Телефон': '+70000000000',
+    'Почта': 'stand-check@example.test', 'Стоимость': '13000', 'Первый этап': '2000',
+  })) await card.getByRole('textbox', { name: field }).fill(value)
+  await card.getByLabel('Услуга').selectOption('pattern')
+  await card.getByRole('button', { name: 'Согласовано, передать в работу' }).click()
   // Счёт на первый этап уходит сам.
   await card.getByText('Ждём оплату: этап 1').waitFor()
-  const order = (await queue(admin)).find(o => o.garment === garment)
+  const orders = (await queue(admin)).filter(o => o.garment === garment)
+  assert.equal(orders.length, 1)
+  const [order] = orders
+  assert.equal(admin.url(), base + '/orders/' + order.id)
   assert.deepEqual([order.stage, order.billing.balance, order.billing.invoice.kind, order.billing.invoice.amount], ['prepay', 1300000, 'stage1', 200000])
 
   // Заявка с формы гостем: файл, подтверждение, заявка и вложение у администратора.
@@ -110,6 +113,22 @@ try {
     data: { kind: 'stage1', work: 1, delivery: '0' }, maxRedirects: 0, headers: { Accept: 'application/json' },
   })).status(), 419)
 
+  // «Заметки и фото»: мастер пишет и прикладывает фото, администратор видит и то, и другое.
+  const feed = page => page.locator('.acard').getByRole('region', { name: 'Заметки и фото' })
+  const said = 'Стендовая заметка ' + mark
+  await feed(master).locator('textarea').fill(said)
+  await feed(master).getByLabel('Фото к сообщению').setInputFiles([{ name: 'ткань.png', mimeType: 'image/png', buffer: png }])
+  await feed(master).getByRole('button', { name: 'Отправить' }).click()
+  await feed(master).getByRole('listitem').getByText(said).waitFor()
+  await admin.reload()
+  await feed(admin).getByRole('listitem').getByText(said).waitFor()
+  await feed(admin).getByRole('button', { name: 'Открыть ткань.png' }).waitFor()
+  const { messages } = await (await admin.request.get(base + '/orders/' + order.id + '/messages')).json()
+  assert.deepEqual(messages.map(m => [m.text, m.files.map(f => f.name)]), [[said, ['ткань.png']]])
+  const shot = await admin.request.get(origin + messages[0].files[0].url)
+  assert.deepEqual([shot.status(), shot.headers()['content-type']], [200, 'image/png'])
+  assert.deepEqual(await shot.body(), png)
+
   // Сотрудники: раздел есть у администратора, мастеру закрыт и в интерфейсе, и при прямом запросе.
   await admin.getByRole('link', { name: 'Сотрудники' }).click()
   await admin.getByRole('heading', { name: 'Сотрудники' }).waitFor()
@@ -121,7 +140,7 @@ try {
   await master.getByText('Выйти').click()
   await master.waitForURL(base + '/login')
   assert.equal((await master.request.get(base + '/orders', { maxRedirects: 0 })).status(), 302)
-  console.log('OK stand: access, admin and master login, order and invoice, master without finance, staff section admin only, request form with file, client cabinet login page, cookies, logout:', garment)
+  console.log('OK stand: access, admin and master login, order through negotiation and invoice, master without finance, order note with photo, staff section admin only, request form with file, client cabinet login page, cookies, logout:', garment)
 } catch (error) {
   for (const [i, page] of browser.contexts().flatMap(c => c.pages()).entries()) {
     await page.screenshot({ path: `stand-failure-${i}.png` }).catch(() => {})

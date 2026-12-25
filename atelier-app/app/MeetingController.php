@@ -40,7 +40,7 @@ class MeetingController
         $at = self::when($request->validate(['starts_at' => self::WHEN])['starts_at']);
 
         DB::transaction(function () use ($request, $id, $at) {
-            $order = Orders::lock($id);
+            $order = Orders::lock($id, $request->user());
             $pending = Orders::pending(Orders::meetings($id));
             if ($pending && $pending->status === 'proposed' && $pending->starts_at === $at) {
                 return; // Повтор того же предложения не создаёт встречу.
@@ -77,6 +77,7 @@ class MeetingController
             'note' => ['exclude_unless:action,request', 'required', 'string', 'max:500'],
         ]);
         $at = isset($data['starts_at']) ? self::when($data['starts_at']) : null;
+        Orders::lock($id, $request->user());
 
         self::change($id, $meeting, $data['action'], $data['from'], $at, $data['note'] ?? null, $request->user()->id);
         return redirect('/atelier/orders/'.$id);
@@ -97,6 +98,9 @@ class MeetingController
             }
             if (Orders::closed($order)) {
                 Orders::reject('action', 'Заказ закрыт: изделие выдано или заказ отменён');
+            }
+            if ($order->stage === Talk::STAGE) {
+                Orders::reject('action', 'Заказ снова на согласовании, примерки пока не меняются');
             }
             if ($row->status !== $from || !in_array($row->status, $allowed, true)) {
                 Orders::reject('action', 'Встреча уже изменена, обновите страницу');
@@ -122,7 +126,7 @@ class MeetingController
         $data['outcome'] ??= Fittings::NOTHING;
 
         DB::transaction(function () use ($request, $id, $meeting, $data) {
-            $order = Orders::lock($id);
+            $order = Orders::lock($id, $request->user());
             $row = self::find($id, $meeting);
             if ($row->outcome !== null) {
                 if ($row->outcome === $data['outcome'] && $row->decision === $data['decision']) {
@@ -136,7 +140,7 @@ class MeetingController
             if (Orders::closed($order)) {
                 Orders::reject('outcome', 'Заказ закрыт: изделие выдано или заказ отменён');
             }
-            if (!in_array($data['decision'], Fittings::decisions($order->stage), true)) {
+            if (!in_array($data['decision'], Fittings::decisions($order->stage, $request->user()->isAdmin()), true)) {
                 Orders::reject('decision', 'Из текущей стадии такой переход не согласован');
             }
             DB::table('order_meetings')->where('id', $meeting)->update([

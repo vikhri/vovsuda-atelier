@@ -33,7 +33,7 @@ class AppServiceProvider extends ServiceProvider
         config([
             'app.debug' => false,
             'filesystems.disks.local.serve' => false,
-            // Вложения заявок: закрытый диск вне public, выдача только через RequestController::file.
+            // Вложения заявок и сообщений: закрытый диск вне public, выдача только через Files::send после проверки прав.
             'filesystems.disks.local.root' => storage_path('app/private'),
             'database.default' => 'atelier',
             'session.driver' => 'file',

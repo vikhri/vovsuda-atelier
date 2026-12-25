@@ -7,8 +7,10 @@ import FieldError from './FieldError.vue'
 import Icon from './Icon.vue'
 import RequestLabel from './RequestLabel.vue'
 import { isDate } from './date'
+import { PHOTOS, useFiles } from './files'
 import { models } from './models'
 import { PHONE_RULE, typePhone } from './phone'
+import { NICK_ERROR, NICK_RULE } from './telegram'
 const props = defineProps<{
   services: Record<string, string>
   heard: Record<string, string>
@@ -28,7 +30,7 @@ const utm = Object.fromEntries(['utm_source', 'utm_medium', 'utm_campaign', 'utm
   .map(key => [key, (params.get(key) ?? '').slice(0, 150)]))
 const form = useForm({
   service: Object.keys(props.services).includes(preset('service')) ? preset('service') : '', customer: '', phone: '', email: '', garment: preset('garment').slice(0, 150), desired_date: '', wishes: '', reference_url: '',
-  heard_from: '', no_telegram: false, consent_pd: false, consent_marketing: false, files: [] as File[],
+  heard_from: '', telegram: '', no_telegram: false, consent_pd: false, consent_marketing: false, files: [] as File[],
   uuid: props.uuid, started: props.started, website: '', ...utm,
 })
 /** Что входит в услугу. Названия услуг приходят с сервера. */
@@ -39,39 +41,13 @@ const hints: Record<string, string> = {
 }
 const errors: Partial<Record<keyof typeof form.errors, string>> = {
   service: 'Выберите услугу', garment: 'Опишите изделие', customer: 'Укажите имя', phone: 'Нужен российский номер: +7 и ещё 10 цифр',
-  email: 'Проверьте почту', desired_date: 'Проверьте дату: нужны день, месяц и год, например 01.06.2031',
+  email: 'Проверьте почту', telegram: NICK_ERROR, desired_date: 'Проверьте дату: нужны день, месяц и год, например 01.06.2031',
   reference_url: 'Нужна ссылка, начинающаяся с https://', consent_pd: 'Без согласия мы не сможем принять заявку',
 }
 const repair = computed(() => form.service === 'repair')
-const types: Record<string, string> = { 'image/jpeg': 'JPG', 'image/png': 'PNG', 'image/webp': 'WebP', 'application/pdf': 'PDF' }
-const notice = ref('')
-
-/** Файлы из выбора, перетаскивания и буфера обмена: тип, размер и число проверяются сразу. */
-const previews = ref<string[]>([])
+const { previews, notice, add, remove, pick } = useFiles(() => form.files, { ...PHOTOS, 'application/pdf': 'PDF' }, props.limits)
 const over = ref(false)
-function add(list: FileList | File[] | null | undefined) {
-  notice.value = ''
-  for (const file of Array.from(list ?? [])) {
-    if (!types[file.type]) notice.value = `«${file.name}»: подходят только JPG, PNG, WebP и PDF`
-    else if (file.size > props.limits.mb * 1024 * 1024) notice.value = `«${file.name}» больше ${props.limits.mb} МБ`
-    else if (form.files.length >= props.limits.files) notice.value = `Можно приложить не больше ${props.limits.files} файлов`
-    else {
-      form.files.push(file)
-      previews.value.push(file.type === 'application/pdf' ? '' : URL.createObjectURL(file))
-    }
-  }
-}
-function remove(index: number) {
-  form.files.splice(index, 1)
-  URL.revokeObjectURL(previews.value.splice(index, 1)[0])
-  notice.value = ''
-}
-onBeforeUnmount(() => previews.value.forEach(url => URL.revokeObjectURL(url)))
 const picker = ref<HTMLInputElement>()
-function pick(event: Event) {
-  add((event.target as HTMLInputElement).files)
-  picker.value!.value = ''
-}
 function drop(event: DragEvent) {
   over.value = false
   add(event.dataTransfer?.files)
@@ -85,6 +61,13 @@ function phone(event: Event) {
 function checkPhone() {
   const ok = !form.phone || PHONE_RULE.test(form.phone)
   if (!ok) form.setError('phone', errors.phone!)
+  return ok
+}
+/** Вошедшего про отметку «нет Telegram» не спрашиваем, ник он может указать всегда. */
+const asksNick = computed(() => signed.value || !form.no_telegram)
+function checkNick() {
+  const nick = form.telegram.trim(), ok = !asksNick.value || !nick || NICK_RULE.test(nick)
+  if (!ok) form.setError('telegram', NICK_ERROR)
   return ok
 }
 function checkDate() {
@@ -101,7 +84,7 @@ async function focusError() {
   root.value?.querySelector<HTMLElement>('[aria-invalid=true], .notice')?.focus()
 }
 
-/** Клиент вошёл в кабинет, и заявка идёт на его почту: её берёт из сессии сервер, про Telegram он знает из прошлых ответов. */
+/** Клиент вошёл в кабинет, и заявка идёт на его почту: её берёт из сессии сервер, отметку про Telegram — из прошлых ответов. */
 const other = ref(false)
 const signed = computed(() => props.account !== null && !other.value)
 /** Вход сменился, пока форму заполняли: заявка не ушла, почту нужно проверить. */
@@ -124,7 +107,7 @@ function renew() {
 let retried = false
 async function send(again = false) {
   if (busy.value) return
-  if ([checkDate(), checkPhone()].includes(false)) return focusError()
+  if ([checkDate(), checkPhone(), checkNick()].includes(false)) return focusError()
   busy.value = true
   retried = again
   await new Promise(resolve => setTimeout(resolve, Math.max(0, ready - Date.now())))
@@ -215,6 +198,18 @@ onBeforeUnmount(router.on('invalid', event => {
               <button v-if="account" type="button" class="link" @click="other = false">Оформить на {{ account }}</button>
             </div>
           </div>
+          <div class="checks">
+            <div class="field">
+              <label for="telegram">Ник в Telegram <span class="opt">— необязательно</span></label>
+              <input id="telegram" v-model="form.telegram" class="input" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200"
+                placeholder="@nick" :disabled="!asksNick" :aria-invalid="!!form.errors.telegram" aria-describedby="e-telegram">
+              <FieldError v-if="form.errors.telegram" id="e-telegram">{{ errors.telegram }}</FieldError>
+            </div>
+            <label v-if="!signed" class="check">
+              <input v-model="form.no_telegram" type="checkbox" @change="form.clearErrors('telegram')">
+              <span>У меня нет Telegram или неудобно получать в нём сообщения. О заказе мы в любом случае пишем на почту</span>
+            </label>
+          </div>
           <div class="field">
             <label for="wishes">Пожелания <span class="opt">— необязательно</span></label>
             <textarea id="wishes" v-model="form.wishes" class="textarea" rows="4" maxlength="2000"
@@ -259,10 +254,6 @@ onBeforeUnmount(router.on('invalid', event => {
             </select>
           </div>
           <div class="checks">
-            <label v-if="!signed" class="check">
-              <input v-model="form.no_telegram" type="checkbox">
-              <span>У меня нет Telegram или неудобно получать в нём сообщения. О заказе мы в любом случае пишем на почту</span>
-            </label>
             <label class="check">
               <input v-model="form.consent_pd" type="checkbox" required :aria-invalid="!!form.errors.consent_pd" aria-describedby="e-consent">
               <span>Даю согласие на обработку моих персональных данных, фото и описания изделия, чтобы ателье

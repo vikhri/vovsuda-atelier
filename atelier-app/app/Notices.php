@@ -51,6 +51,15 @@ final class Notices
         self::add('order:'.$id, $id, null, $billed ? self::INVOICE_DELAY : 0);
     }
 
+    /** Письмо о заказе не ушло: заказ успели вернуть в согласование. Теперь его передали в работу снова. */
+    public static function overdue(int $id): void
+    {
+        $last = DB::table('notices')->where('key', 'order:'.$id)->orderByDesc('id')->first(['state', 'text']);
+        if ($last && $last->state === 'skipped' && $last->text === null) {
+            self::order($id, false);
+        }
+    }
+
     /** Сменилась стадия, отметка выдачи или входящей вещи. */
     public static function status(int $order): void
     {
@@ -63,9 +72,18 @@ final class Notices
         self::add('meeting:'.$meeting, $order, null, self::MEETING_DELAY);
     }
 
-    /** Выставлен счёт. Отозванный или оплаченный до отправки письма не даёт. */
-    public static function invoice(int $order, int $invoice): void
+    /**
+     * Выставлен счёт. Отозванный или оплаченный до отправки письма не даёт.
+     *
+     * @param ?int $same отозванный счёт с той же суммой, вместо которого ушёл этот: дошло письмо о нём, второе не нужно
+     */
+    public static function invoice(int $order, int $invoice, ?int $same = null): void
     {
+        $state = fn (string $key) => DB::table('notices')->where('key', $key)->orderByDesc('id')->value('state');
+        // О первом счёте пошива говорит письмо о заказе.
+        if ($same && ($state('invoice:'.$same) ?? $state('order:'.$order)) === 'sent') {
+            return;
+        }
         if (DB::table('notices')->where('key', 'order:'.$order)->where('state', 'pending')->exists()) {
             return; // О счёте скажет письмо о заказе, оно ещё не ушло.
         }
@@ -144,6 +162,7 @@ final class Notices
         $tomorrow = $local->copy()->addDay()->toDateString();
         $today = $local->copy()->startOfDay()->utc();
         $meetings = DB::table('order_meetings')->where('status', 'confirmed')
+            ->whereNotIn('order_id', DB::table('orders')->where('stage', Talk::STAGE)->select('id'))
             ->whereBetween('starts_at', [$tomorrow.' 00:00', $tomorrow.' 23:59:59'])->get();
         foreach ($meetings as $meeting) {
             $key = 'reminder:'.$meeting->id.':'.substr($meeting->starts_at, 0, 16);
@@ -213,7 +232,9 @@ final class Notices
         // Повторяют старое письмо, а о том же уже есть новая запись: напишет она.
         $stale = DB::table('notices')->where('key', $notice->key)->where('id', '>', $notice->id)->exists()
             // Заказ отменён: о примерках больше не пишем.
-            || ($meeting && $order?->cancelled_at !== null);
+            || ($meeting && $order?->cancelled_at !== null)
+            // Заказ вернули в согласование: пишем только о возврате денег.
+            || ($order?->stage === Talk::STAGE && $topic !== 'refund');
 
         switch ($stale ? null : $topic) {
             case 'request':
