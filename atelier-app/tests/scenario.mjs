@@ -2801,15 +2801,16 @@ try {
     assert.deepEqual((await bell(master)).events[0].text, 'Новая стадия: «В работе»')
     assert.deepEqual(Object.keys(top).sort(), ['at', 'customer', 'fresh', 'garment', 'id', 'text', 'url'])
 
-    // Две вкладки одного сотрудника: сигналит одна.
+    // Две вкладки одного сотрудника: сигналит одна. Часы у вкладок общие, поэтому первой может узнать любая.
     const twin = await clocked(await boss.context().newPage())
     await start(twin)
     await twin.locator('.tools').click({ position: { x: 700, y: 5 } })
-    const loud = await heard(boss)
+    const both = async () => await heard(boss) + await heard(twin)
+    const loud = await both()
     await move(master, id, 'fitting')
-    await soon(boss, async () => await heard(boss) === loud + 1, 'сигнал в первой вкладке')
-    await soon(twin, async () => await column(twin, 'order' + id) === 'Ожидается примерка', 'доска во второй вкладке')
-    assert.equal(await heard(twin), 0)
+    for (const page of [boss, twin]) await soon(page, async () => await column(page, 'order' + id) === 'Ожидается примерка', 'доска в обеих вкладках')
+    await passed(boss)
+    assert.equal(await both(), loud + 1)
     await twin.close()
 
     // Перенос: пока карточку держат, доска не меняется. Отпустили — догоняет.
@@ -2993,6 +2994,7 @@ try {
     for (const page of [payer]) for (const path of ['/bell', '/orders/fresh']) assert.equal((await page.request.get(base + path, { headers: { Accept: 'application/json' } })).status(), 401)
     await guest.goto(base + '/orders')
     await guest.getByRole('button', { name: 'Выйти' }).click()
+    await guest.waitForURL(base + '/login')
     await guest.getByLabel('Почта').fill('master@atelier.test')
     await guest.getByLabel('Пароль').fill('demo-master')
     await guest.getByText('Войти').click()
