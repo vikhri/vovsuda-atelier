@@ -191,7 +191,7 @@ span.stage { display:flex; align-items:center; border:0 }
 /* Не закрывает кнопку внизу карточки согласования */
 .adm:has(.agree) .toast { bottom:112px }
 .toast.bad { background:var(--alert) }
-.toast p { margin:0; padding:6px 0; overflow-wrap:anywhere }
+.toast p { margin:0; padding:6px 0; color:#fff; overflow-wrap:anywhere }
 .toast small { display:block; font-size:13px; opacity:.86 }
 .toast button { flex:none; display:grid; place-items:center; min-height:44px; min-width:44px; border:0; background:none; color:#fff; font:500 15px/1.3 var(--font); cursor:pointer }
 .toast :focus-visible { outline-color:#fff }
